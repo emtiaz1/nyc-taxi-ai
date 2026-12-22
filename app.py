@@ -13,10 +13,47 @@ import streamlit as st
 from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, zone_geojson
 from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS
 from viz.charts import (dual_axis_line, zone_map, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
-                        stacked_bar, choose_chart, chart_columns, auto_chart, label)
-from reports.export import make_pdf, make_docx, result_chart
+                        stacked_bar, choose_chart, chart_columns, auto_chart, label, set_theme)
+from reports.export import make_pdf, make_docx, result_chart, _chart_png
+from features import fare_estimate, peak_cell, charts_zip, ab_compare, DAYS, DAYS_BN
 
-st.set_page_config(page_title="NYC Taxi AI Analytics", layout="wide")
+ROOT0 = os.path.dirname(os.path.abspath(__file__))
+st.set_page_config(page_title="NYC Taxi AI Analytics", layout="wide",
+                   page_icon=os.path.join(ROOT0, "assets", "icon.png"))
+# Theme: dark navy (default, readable for long demo) or light, teal primary,
+# taxi-yellow accent. The sidebar button flips it; choice lives in session state.
+THEMES = {
+ "dark": dict(bg="#0B1220", bg2="#0E1830", card="#111C30", border="#1E3A4C", sidebar="#0D1626",
+              text="#E5EDF7", muted="#9FB3C8", accent="#14B8A6", yellow="#FACC15", metric="#FACC15"),
+ "light": dict(bg="#F6F8FB", bg2="#FFFFFF", card="#FFFFFF", border="#D8E2EC", sidebar="#EEF3F8",
+               text="#0F2233", muted="#5B7186", accent="#0F766E", yellow="#FACC15", metric="#0F766E")}
+if "theme" not in st.session_state: st.session_state.theme = "dark"
+if st.sidebar.button("☀️ Light theme / হালকা থিম" if st.session_state.theme == "dark"
+                     else "🌙 Dark theme / গাঢ় থিম", key="theme_toggle"):
+    st.session_state.theme = "light" if st.session_state.theme == "dark" else "dark"
+    st.rerun()
+THEME = st.session_state.theme
+C = THEMES[THEME]
+PLOTLY_TEMPLATE = set_theme(THEME)   # Plotly template follows the UI theme
+st.markdown(f"""<style>
+:root{{--bg:{C['bg']};--bg2:{C['bg2']};--card:{C['card']};--border:{C['border']};
+ --sidebar:{C['sidebar']};--text:{C['text']};--muted:{C['muted']};--accent:{C['accent']};
+ --yellow:{C['yellow']};--metric:{C['metric']}}}
+.stApp{{background:linear-gradient(180deg,var(--bg),var(--bg2));color:var(--text)}}
+[data-testid="stMetric"]{{background:var(--card);border:1px solid var(--border);
+ border-top:3px solid var(--yellow);border-radius:14px;padding:14px 16px}}
+[data-testid="stMetricValue"]{{color:var(--metric)}}
+[data-testid="stMetricLabel"],[data-testid="stCaptionContainer"]{{color:var(--muted)}}
+section[data-testid="stSidebar"]{{background:var(--sidebar)}}
+section[data-testid="stSidebar"] *{{color:var(--text)}}
+.stTabs [data-baseweb="tab"]{{font-weight:600;color:var(--muted)}}
+.stTabs [aria-selected="true"]{{color:var(--accent);border-bottom:3px solid var(--yellow)}}
+h1,h2,h3{{color:var(--text)}} .hero{{font-size:1.05rem;color:var(--muted)}}
+.stMarkdown,.stText,p,li,label{{color:var(--text)}}
+div[data-baseweb="select"]>div,div[data-baseweb="input"]>div{{background:var(--card);color:var(--text)}}
+</style>""", unsafe_allow_html=True)
+try: st.logo(os.path.join(ROOT0, "assets", "logo.svg"))
+except Exception: pass
 META = ("Course: Deep Learning (CSE638) | Teacher: Sadat Hasan, Adj. Faculty, CSE, "
         "Daffodil International University | Montakir Emtiaz Ahmed 262-25-017, Pulak Debnath 262-25-009")
 
@@ -31,7 +68,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SVG = {"toImageButtonOptions": {"format": "svg"}}   # camera icon on every chart saves SVG
 
 def show(fig):
-    """Draw a chart with the shared settings."""
+    """Draw a chart with the shared settings and the active light/dark template."""
+    fig.update_layout(template=PLOTLY_TEMPLATE, paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)", font_color=C["text"])
     st.plotly_chart(fig, width="stretch", config=SVG)
 
 def with_clock(label, fn, *args):
@@ -47,7 +86,7 @@ def with_clock(label, fn, *args):
 def explain_button(key, task, data_text):
     """Button that asks the LLM to explain a table and keeps the text on screen after reruns."""
     if st.button("Explain with AI", key=f"b_{key}", disabled=not has_key(), help=None if has_key() else "Add an LLM key first"):
-        try: st.session_state[f"t_{key}"] = (data_text, *with_clock("Writing explanation...", narrate, task, data_text))
+        try: st.session_state[f"t_{key}"] = (data_text, *with_clock("Writing explanation...", narrate, task, data_text, lang))
         except LLMError as e: st.error(f"LLM failed: {e}")
     saved = st.session_state.get(f"t_{key}")
     if saved and saved[0] == data_text:      # hide text written for older data or filters
@@ -75,15 +114,31 @@ else:
     st.success(f"Real TLC data: {quality['clean']:,} cleaned October 2026 yellow taxi trips "
                f"(from {quality['raw']:,} raw rows).")
 
+# ---- language toggle ------------------------------------------------------
+T = {
+ "en": dict(filters="Filters", borough="Pickup borough", payment="Payment type", date="Pickup date",
+   hour="Pickup hour", dist="Max distance (miles)", tabs=["Overview","Explore","AI Assistant","Predict","Anomalies"],
+   trips="Trips", revenue="Revenue (USD)", duration="Avg duration (min)", fare="Avg fare (USD)", distance="Avg distance (mi)",
+   ask="Ask", question="Question", zone_search="Zone search", fare_calc="Fare calculator",
+   peak="Peak hour", download_zip="Download all charts (ZIP)", report_lang="Report language"),
+ "bn": dict(filters="ফিল্টার", borough="পিকআপ বরো", payment="পেমেন্টের ধরন", date="পিকআপ তারিখ",
+   hour="পিকআপ ঘণ্টা", dist="সর্বোচ্চ দূরত্ব (মাইল)", tabs=["সারসংক্ষেপ","অন্বেষণ","AI সহকারী","পূর্বাভাস","অস্বাভাবিক ট্রিপ"],
+   trips="ট্রিপ", revenue="আয় (USD)", duration="গড় সময় (মিনিট)", fare="গড় ভাড়া (USD)", distance="গড় দূরত্ব (মাইল)",
+   ask="জিজ্ঞেস করুন", question="প্রশ্ন", zone_search="জোন খুঁজুন", fare_calc="ভাড়া হিসাব",
+   peak="ব্যস্ততম সময়", download_zip="সব chart ডাউনলোড (ZIP)", report_lang="রিপোর্টের ভাষা")}
+lang = "bn" if st.sidebar.radio("Language / ভাষা", ["English", "বাংলা"], horizontal=True) == "বাংলা" else "en"
+L = T[lang]
+st.sidebar.image(os.path.join(ROOT0, "assets", "logo.svg"), width=90)
+
 # ---- shared filters -------------------------------------------------------
-st.sidebar.header("Filters")
-boroughs = st.sidebar.multiselect("Pickup borough",
+st.sidebar.header(L["filters"])
+boroughs = st.sidebar.multiselect(L["borough"],
     ["Manhattan","Queens","Brooklyn","Bronx","Staten Island","EWR"], default=[])
-payments = st.sidebar.multiselect("Payment type", ["Credit card","Cash"], default=[])
+payments = st.sidebar.multiselect(L["payment"], ["Credit card","Cash"], default=[])
 OCT = (pd.Timestamp("2026-10-01").date(), pd.Timestamp("2026-10-31").date())
-dates = st.sidebar.slider("Pickup date", *OCT, OCT, format="DD MMM")
-hour_range = st.sidebar.slider("Pickup hour", 0, 23, (0, 23))
-max_dist = st.sidebar.slider("Max distance (miles)", 1, 50, 50)
+dates = st.sidebar.slider(L["date"], *OCT, OCT, format="DD MMM")
+hour_range = st.sidebar.slider(L["hour"], 0, 23, (0, 23))
+max_dist = st.sidebar.slider(L["dist"], 1, 50, 50)
 filters = {"pickup_borough": boroughs, "payment_label": payments,
            "date_range": dates, "hour_range": hour_range, "max_distance": max_dist}
 where_bits, params = ["pickup_date BETWEEN ? AND ?", "pickup_hour BETWEEN ? AND ?", "trip_distance <= ?"], [str(dates[0]), str(dates[1]), hour_range[0], hour_range[1], max_dist]
@@ -102,16 +157,21 @@ if not kpis["trips"]:
 daily = fq(f"""SELECT pickup_date, count(*) trips, avg(fare_amount) avg_fare
     FROM trips WHERE {WHERE} GROUP BY 1 ORDER BY 1""")
 
-tab_over, tab_explore, tab_ai, tab_pred, tab_anom = st.tabs(
-    ["Overview", "Explore", "AI Assistant", "Predict", "Anomalies"])
+tab_over, tab_explore, tab_ai, tab_pred, tab_anom = st.tabs(L["tabs"])
 
 with tab_over:
+    half = max(1, len(daily)//2)
+    def delta(col):
+        a, b = daily[col].iloc[:half].mean(), daily[col].iloc[half:].mean()
+        return f"{100*(b-a)/a:+.1f}% vs first half" if a else None
     c = st.columns(5)
-    c[0].metric("Trips", f"{int(kpis['trips']):,}")
-    c[1].metric("Revenue (USD)", f"{kpis['revenue']/1e6:,.1f}M" if kpis["revenue"] >= 1e6 else f"{kpis['revenue']:,.0f}")
-    c[2].metric("Avg duration (min)", f"{kpis['avg_duration_min']:.1f}")
-    c[3].metric("Avg fare (USD)", f"{kpis['avg_fare']:.2f}")
-    c[4].metric("Avg distance (mi)", f"{kpis['avg_distance']:.2f}")
+    c[0].metric(L["trips"], f"{int(kpis['trips']):,}", delta("trips"), chart_data=daily["trips"].tolist(), chart_type="area")
+    c[1].metric(L["revenue"], f"{kpis['revenue']/1e6:,.1f}M" if kpis["revenue"] >= 1e6 else f"{kpis['revenue']:,.0f}")
+    c[2].metric(L["duration"], f"{kpis['avg_duration_min']:.1f}")
+    c[3].metric(L["fare"], f"{kpis['avg_fare']:.2f}", delta("avg_fare"), chart_data=daily["avg_fare"].tolist(), chart_type="line")
+    c[4].metric(L["distance"], f"{kpis['avg_distance']:.2f}")
+    st.caption("✓ Verified: KPIs and deltas computed live from DuckDB on the filtered trips." if lang=="en"
+               else "✓ যাচাই করা: KPI ও delta ফিল্টার করা ট্রিপ থেকে DuckDB-তে live হিসাব করা।")
     st.subheader("Data quality card")
     quality_names = {"raw": "Raw rows", "outside_oct": "Outside October", "bad_duration": "Duration not between 0 and 180 min",
         "negative_money": "Negative fare or total", "bad_distance": "Zero or negative distance", "missing_passengers": "Missing passenger count (filled with 1)",
@@ -135,6 +195,37 @@ with tab_over:
 with tab_explore:
     heat = fq(f"SELECT weekday, pickup_hour, count(*) trips FROM trips WHERE {WHERE} GROUP BY 1,2")
     show(heatmap(heat))
+    pk = peak_cell(heat)
+    if pk:
+        day = (DAYS_BN if lang == "bn" else DAYS)[pk["weekday"]]
+        st.metric(L["peak"], f"{day} {pk['hour']}:00", f"{pk['trips']:,} trips")
+    st.subheader(L["zone_search"])
+    zq = st.text_input(L["zone_search"], "", key="zone_q", placeholder="e.g. JFK / Midtown")
+    if zq:
+        zrows = con.execute(f"""SELECT pickup_zone, pickup_borough, count(*) trips, avg(total_amount) avg_total,
+            avg(duration_min) avg_duration, avg(trip_distance) avg_distance FROM trips
+            WHERE {WHERE} AND lower(pickup_zone) LIKE ? GROUP BY 1,2 ORDER BY trips DESC LIMIT 10""",
+            params + [f"%{zq.lower()}%"]).fetchdf()
+        st.dataframe(zrows, width="stretch", hide_index=True)
+        if len(zrows):
+            zh = con.execute(f"""SELECT pickup_hour, count(*) trips FROM trips WHERE {WHERE}
+                AND pickup_zone = ? GROUP BY 1 ORDER BY 1""", params + [zrows.iloc[0]["pickup_zone"]]).fetchdf()
+            show(px.bar(zh, x="pickup_hour", y="trips", title=f"Trips by hour: {zrows.iloc[0]['pickup_zone']}",
+                        color_discrete_sequence=["#14B8A6"]))
+    if st.button(L["download_zip"]):
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        def png_of(draw):
+            fig, ax = plt.subplots(figsize=(8, 3.4)); draw(ax); fig.tight_layout()
+            import io as _io; b = _io.BytesIO(); fig.savefig(b, format="png", dpi=180); plt.close(fig); return b.getvalue()
+        piv = heat.pivot(index="weekday", columns="pickup_hour", values="trips").fillna(0)
+        bundle = {"daily_trips_fare.png": _chart_png(daily).getvalue(),
+                  "peak_heatmap.png": png_of(lambda ax: (ax.imshow(piv, aspect="auto", cmap="viridis"),
+                      ax.set_xlabel("Hour"), ax.set_ylabel("Weekday"), ax.set_title("Peak hours"))),
+                  "top_zones.png": png_of(lambda ax: ax.barh(all_zones.head(15)["pickup_zone"][::-1],
+                      all_zones.head(15)["trips"][::-1], color="#14B8A6"))}
+        st.download_button(L["download_zip"], charts_zip(bundle), "nyc_taxi_charts.zip", "application/zip")
     sample = fq(f"""SELECT pickup_borough, payment_label, fare_amount FROM trips
         WHERE {WHERE} ORDER BY hash(pickup_time) LIMIT 20000""")
     by = st.selectbox("Box plot by", ["pickup_borough", "payment_label"], format_func=label)
@@ -157,16 +248,37 @@ with tab_explore:
     st.subheader(f"Filtered aggregate by borough ({secs}s)")
     st.dataframe(agg, width="stretch")
 
+    st.subheader("A/B compare" if lang=="en" else "A/B তুলনা")
+    ab1, ab2, ab3 = st.columns(3)
+    borough_opts = ["Manhattan","Queens","Brooklyn","Bronx","Staten Island"]
+    ga = ab1.selectbox("Group A", borough_opts, index=0, key="ab_a")
+    gb = ab2.selectbox("Group B", borough_opts, index=1, key="ab_b")
+    measure = ab3.selectbox("Measure", ["total_amount","duration_min","fare_amount","tip_amount"], key="ab_m")
+    samp = con.execute(f"""SELECT pickup_borough, {measure} v FROM trips WHERE {WHERE}
+        AND pickup_borough IN (?,?) ORDER BY hash(pickup_time) LIMIT 40000""", params+[ga,gb]).fetchdf()
+    try:
+        cmp_ = ab_compare(samp[samp.pickup_borough==ga]["v"].dropna(), samp[samp.pickup_borough==gb]["v"].dropna())
+        st.dataframe(pd.DataFrame([{**{"A": ga, "B": gb, "measure": measure}, **cmp_}]), width="stretch", hide_index=True)
+        st.caption("✓ Verified from sampled filtered trips. |t| > 2 ≈ significant; Cohen's d: 0.2 small, 0.5 medium, 0.8 large.")
+    except ValueError as e:
+        st.info(str(e))
+    filtered_csv = fq(f"""SELECT pickup_time, pickup_borough, pickup_zone, dropoff_zone, trip_distance,
+        duration_min, fare_amount, tip_amount, total_amount, payment_label FROM trips
+        WHERE {WHERE} ORDER BY pickup_time LIMIT 10000""")
+    st.download_button("Download filtered data CSV (10,000 rows)" if lang=="en" else "ফিল্টার করা ডেটা CSV ডাউনলোড (১০,০০০ row)",
+                       filtered_csv.to_csv(index=False), "filtered_trips.csv", "text/csv")
+
 with tab_ai:
     st.write("Ask in plain language. Generated SQL is parsed and checked by the SQL guard before it runs. "
-             "Without a Gemini/Groq key, a labelled rule-based demo answers a few fixed questions only.")
+             "Groq answers first (fast), Gemini is the backup. Without a Groq/Gemini key, "
+             "a labelled rule-based demo answers a few fixed questions only.")
     if "memory" not in st.session_state: st.session_state.memory = Memory()
     if st.button("Reset conversation memory"):
         st.session_state.memory.reset(); st.session_state.pop("answer", None); st.success("Memory cleared.")
     memory_box = st.empty()
-    question = st.text_input("Question", "Which borough has the longest trips?")
+    question = st.text_input(L["question"] + " (English / বাংলা)", "কোন বরোতে সবচেয়ে লম্বা ট্রিপ হয়?" if lang=="bn" else "Which borough has the longest trips?")
     use_filters = st.checkbox("Apply the sidebar filters to my question", value=False)
-    if st.button("Ask", type="primary"):
+    if st.button(L["ask"], type="primary"):
         text = json.dumps({k: v for k, v in filters.items() if v}, default=str) if use_filters else ""
         # Saved in the session, so changing the chart type or a filter does not lose the answer.
         st.session_state.answer = with_clock("Generating SQL, checking it, running it...", ask, base, schema,
@@ -197,6 +309,14 @@ with tab_ai:
             elif chosen != "table": st.info(f"This result does not fit a {chosen} chart.")
             st.dataframe(r["df"], width="stretch")
             st.download_button("Download result CSV", r["df"].to_csv(index=False), "result.csv", "text/csv")
+    st.subheader("Data story" if lang=="en" else "ডেটার গল্প")
+    story_data = json.dumps({"kpis": {k: float(v) for k, v in kpis.items()},
+        "peak": peak_cell(fq(f"SELECT weekday, pickup_hour, count(*) trips FROM trips WHERE {WHERE} GROUP BY 1,2")),
+        "top_zones": fq(f"SELECT pickup_zone, count(*) trips FROM trips WHERE {WHERE} GROUP BY 1 ORDER BY 2 DESC LIMIT 5").to_dict("records")}, default=str)
+    explain_button("story", "Write a short data story for a manager: headline, what happened, why it matters, "
+                   "one action. Use only these verified numbers.", story_data)
+    st.caption("✓ Verified numbers from DuckDB; the LLM only writes the story." if lang=="en"
+               else "✓ সংখ্যাগুলো DuckDB থেকে যাচাই করা; LLM শুধু গল্পটা লেখে।")
     st.subheader("Preset insights")
     for name, df in preset_insights(base, WHERE, params).items():
         with st.expander(name):
@@ -213,13 +333,19 @@ with tab_ai:
                    "Average fare (USD)": kpis["avg_fare"], "Average distance (miles)": kpis["avg_distance"]}
     report_quality = {quality_names.get(k, k): v for k, v in quality.items()}
     meta = META + f" | Filters: {filter_text} | {'SAMPLE DATA' if is_sample else 'Real TLC October 2026 data'}"
+    report_lang = st.radio(L["report_lang"], ["English", "বাংলা"], horizontal=True, key="report_lang")
+    rlang = "bn" if report_lang == "বাংলা" else "en"
+    if rlang == "bn":
+        narrative = (f"২০২৬ সালের অক্টোবরে বর্তমান ফিল্টারে {int(kpis['trips']):,}টি পরিষ্কার ট্রিপ ছিল, "
+                     f"আয় USD {kpis['revenue']:,.0f}, গড় সময় {kpis['avg_duration_min']:.1f} মিনিট "
+                     f"এবং গড় ভাড়া USD {kpis['avg_fare']:.2f}।")
     c1, c2 = st.columns(2)
     if c1.button("Prepare reports"):      # built on request, so ordinary clicks stay fast
         with st.spinner("Building PDF and Word files..."):
-            st.session_state.files = (meta, r["question"] if r else None,
-                make_pdf(meta, report_kpis, report_quality, daily, narrative, ai), make_docx(meta, report_kpis, report_quality, daily, narrative, ai))
+            st.session_state.files = ((meta, rlang), r["question"] if r else None,
+                make_pdf(meta, report_kpis, report_quality, daily, narrative, ai, lang=rlang), make_docx(meta, report_kpis, report_quality, daily, narrative, ai, lang=rlang))
     files = st.session_state.get("files")
-    if files and files[:2] == (meta, r["question"] if r else None):
+    if files and files[:2] == ((meta, rlang), r["question"] if r else None):
         c1.download_button("Download PDF report", files[2], "nyc_taxi_report.pdf", "application/pdf")
         c2.download_button("Download Word report", files[3], "nyc_taxi_report.docx",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
@@ -255,6 +381,15 @@ with tab_pred:
     hour = st.slider("Pickup hour", 0, 23, 17)
     weekday = st.selectbox("Weekday", ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"])
     passengers = st.slider("Passengers", 1, 6, 1)
+    st.subheader(L["fare_calc"])
+    fc1, fc2 = st.columns(2)
+    fc_dist = fc1.number_input("Distance (miles)", 0.1, 60.0, 5.0, 0.1)
+    fc_hour = fc2.slider("Hour", 0, 23, 17, key="fc_hour")
+    per_mile = float(fq(f"""SELECT avg(fare_amount / NULLIF(trip_distance,0)) pm FROM trips
+        WHERE {WHERE} AND trip_distance BETWEEN 0.5 AND 30""").iloc[0]["pm"] or 3.5)
+    est = fare_estimate(fc_dist, per_mile, hour=fc_hour)
+    st.metric(L["fare_calc"], f"${est['estimate']:.2f}",
+              f"${est['low']:.2f} - ${est['high']:.2f} | ${est['per_mile']:.2f}/mile from filtered data")
     if st.button("Predict trip time", type="primary"):
         from ml.models import predict
         metrics, b = bundle()
