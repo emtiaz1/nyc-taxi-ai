@@ -43,7 +43,7 @@ def run(con=None):
             "completeness_1_to_5": None})   # a team member reads the answer and fills this in
         print(q["id"], "OK" if ok else "WRONG", q["question"])
     acc = sum(x["correct"] for x in results)/len(results)
-    llm_run = all(x["provider"] in ("Gemini", "Groq (backup)") for x in results)
+    llm_run = all(x["provider"] in ("Groq", "Gemini (backup)") for x in results)
     if not llm_run: print("NOT AN LLM BENCHMARK: at least one answer did not come from an LLM. Do not report it as LLM accuracy.")
     out = {"llm_benchmark": llm_run, "accuracy": acc, "n": len(results), "results": results}
     os.makedirs(os.path.join(os.path.dirname(__file__), "results"), exist_ok=True)
