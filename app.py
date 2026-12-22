@@ -10,7 +10,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, zone_geojson
+from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, outlier_check, zone_geojson
 from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS, PROVIDERS, model_name
 from viz.charts import (dual_axis_line, zone_map, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
                         stacked_bar, choose_chart, chart_columns, chart_frame, day_names, auto_chart, label, set_theme)
@@ -262,6 +262,14 @@ with tab_over:
                  width="stretch", hide_index=True)
     st.caption("Cleaning: October 2026 only, duration 1-180 min, fare/total >= 0, distance at least 0.1 mile. "
                "Reasons can overlap. tip_amount covers card tips only. Duplicates and IQR outliers are reported, not removed.")
+    with st.expander("Are the outliers errors or real trips?" if lang=="en" else "Outlier গুলো কি ভুল, নাকি আসল ট্রিপ?"):
+        @st.cache_data(show_spinner=False)
+        def outlier_rows(rows): return outlier_check(con)      # new count = new data
+        st.dataframe(outlier_rows(quality["clean"]).rename(columns={"trip_group": "Group", "trips": "Trips", "airport_pct": "Airport trips %",
+            "possible_speed_pct": "Speed 1 to 70 mph %", "median_miles": "Median miles", "median_minutes": "Median minutes",
+            "revenue_pct": "Share of revenue %"}), width="stretch", hide_index=True)
+        st.caption("All cleaned trips, sidebar filters not used. An error would show an impossible speed. A real long trip shows a normal speed and often starts or ends at an airport."
+                   if lang=="en" else "পরিষ্কার করা সব ট্রিপ, sidebar এর ফিল্টার ছাড়া। ভুল হলে গতি অসম্ভব হতো। আসল লম্বা ট্রিপে গতি স্বাভাবিক থাকে, আর শুরু বা শেষ প্রায়ই airport এ হয়।")
     with st.expander("Missing values and statistics for every raw column"):
         st.dataframe(profile, width="stretch", hide_index=True)
     show(dual_axis_line(daily))
