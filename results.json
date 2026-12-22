@@ -93,7 +93,7 @@
     "answer": "**Manhattan generated the highest total revenue at $100,465,480.85, significantly exceeding all other boroughs.**\n\n- Manhattan's revenue was approximately 4.16 times that of Queens, the second-highest at $24,168,697.27.\n- The combined revenue of the Bronx ($895,945.36), Unknown ($138,221.63), N/A ($60,341.14), Staten Island ($29,314.88), and EWR ($2,785.04) was less than 1% of Manhattan's total.",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 4
    },
    {
     "id": 3,
@@ -107,7 +107,7 @@
     "answer": "**Queens has the longest average trip duration at 37.52 minutes.**\n- Queens leads with an average of 37.52 minutes, which is 8.52 minutes longer than the second-longest, Staten Island (29.01 minutes).\n- Manhattan has the shortest average duration at 16.82 minutes, significantly lower than the top three boroughs.",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 5
    },
    {
     "id": 4,
@@ -121,7 +121,7 @@
     "answer": "**Manhattan has the highest average tip rate at 0.25, while the Bronx has the lowest at 0.05.**\n\n- Manhattan (0.25) and Unknown (0.24) show the highest tip rates, exceeding 0.20.\n- The Bronx (0.05) and Staten Island (0.15) have the lowest rates, with the Bronx being less than one-third of Manhattan's rate.",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 5
    },
    {
     "id": 5,
@@ -135,7 +135,7 @@
     "answer": "**Rush hour trips peaked at 176,848 during the 6 PM hour.**\n- Morning rush hour saw 111,999 trips at 7 AM and 139,097 trips at 8 AM.\n- Evening rush hour was consistently higher, with 144,816 trips at 4 PM, 167,210 at 5 PM, and 176,848 at 6 PM.",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 5
    },
    {
     "id": 6,
@@ -149,7 +149,7 @@
     "answer": "**Weekend trips are more frequent per day but slightly shorter and cheaper per mile than weekday trips.**\n- **Frequency:** Weekends average 144,464.11 trips per day, compared to 127,702.23 on weekdays.\n- **Duration & Cost:** Weekend trips last 18.43 minutes on average (vs. 19.13 on weekdays) and cost $6.47 per mile (vs. $6.55 on weekdays).",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 5
    },
    {
     "id": 7,
@@ -163,7 +163,7 @@
     "answer": "**Daily revenue in October 2026 ranged from $3.11M to $5.28M, with a clear upward trend toward month-end.**\n- The lowest daily revenue was $3,110,705.53 on October 12, while the highest was $5,284,678.99 on October 31.\n- Revenue generally increased in the final week, peaking on the last day of the month at $5.28M.",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 4
    },
    {
     "id": 8,
@@ -177,7 +177,7 @@
     "answer": "**Upper East Side South leads all pickup zones with 193,471 trips.**\n- The top three zones (Upper East Side South, Upper East Side North, and Midtown Center) each exceed 163,000 trips.\n- The 15th-ranked zone, Midtown North, has 103,980 trips, which is approximately 46% fewer than the top zone.",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 4
    },
    {
     "id": 9,
@@ -191,7 +191,7 @@
     "answer": "**Trip volume peaks in the evening, reaching a maximum of 266,858 trips at 21:00.**\n\n- The lowest activity occurs at 04:00 with 35,149 trips, which is roughly 13% of the peak volume.\n- Trips increase steadily from 06:00 (71,417) to 21:00 (266,858), showing a consistent upward trend during the day.\n- After the 21:00 peak, volume declines to 206,720 by 23:00, remaining significantly higher than early morning levels.",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 5
    },
    {
     "id": 10,
@@ -205,7 +205,7 @@
     "answer": "The trips table does not contain any weather data (e.g., temperature, precipitation, or weather conditions).",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 5
    },
    {
     "id": 12,
@@ -219,7 +219,7 @@
     "answer": "**Manhattan-এ মোট আয় অন্য সব বরোর চেয়ে অনেক বেশি।**\n\n- Manhattan-এর আয় $100,465,480.85, যা Queens ($24,168,697.27) এবং Brooklyn ($5,703,741.87)-এর চেয়ে অনেক বেশি।\n- Bronx ($895,945.36), Unknown ($138,221.63), N/A ($60,341.14), Staten Island ($29,314.88) এবং EWR ($2,785.04)-এর আয় তুলনামূলকভাবে কম।",
     "error": null,
     "format_ok": true,
-    "completeness_1_to_5": null
+    "completeness_1_to_5": 5
    }
   ]
  },

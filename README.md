@@ -105,13 +105,14 @@ Run on the live app with the real October 2026 data. Model: `qwen/qwen3.8-27b` o
 | Test | Result |
 |---|---|
 | Benchmark questions, answer matches a checked SQL query | 10 of 10 |
+| Completeness of the written answers, rated by one team member | 4.7 of 5 on average |
 | Informal phrasings, right columns used | 7 of 10 |
 | Typical time per question | about 1 second |
 | Trip time, neural network (average error) | 5.07 min, R2 0.64 |
 | Trip time, simple median baseline (average error) | 5.72 min, R2 0.53 |
 | Planted odd trips found in the top 1% | 100 of 100 |
 
-In the three missed phrasings the model gave no SQL at all: tips at night, slowest traffic, and where JFK passengers go. Ten questions are a small test, so 10 of 10 does not mean the model is always right. Correct means the numbers match. How complete the written answers are is rated by the team.
+In the three missed phrasings the model gave no SQL at all: tips at night, slowest traffic, and where JFK passengers go. Ten questions are a small test, so 10 of 10 does not mean the model is always right. Correct means the query result matches. The text can still slip: the first answer says the smaller boroughs together earned less than 1% of Manhattan's revenue, but it was about 1.1%.
 
 The full answers and SQL are in `benchmark/results/`.
 
