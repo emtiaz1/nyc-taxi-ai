@@ -16,6 +16,7 @@ from viz.charts import (dual_axis_line, zone_map, zone_chart, anomaly_scatter, h
                         stacked_bar, choose_chart, chart_columns, auto_chart, label, set_theme)
 from reports.export import make_pdf, make_docx, result_chart, _chart_png
 from features import fare_estimate, peak_cell, charts_zip, ab_compare, DAYS, DAYS_BN
+from icons import icon, section
 
 ROOT0 = os.path.dirname(os.path.abspath(__file__))
 st.set_page_config(page_title="NYC Taxi AI Analytics", layout="wide",
@@ -28,8 +29,8 @@ THEMES = {
  "light": dict(bg="#F6F8FB", bg2="#FFFFFF", card="#FFFFFF", border="#D8E2EC", sidebar="#EEF3F8",
                text="#0F2233", muted="#5B7186", accent="#0F766E", yellow="#FACC15", metric="#0F766E")}
 if "theme" not in st.session_state: st.session_state.theme = "dark"
-if st.sidebar.button("☀️ Light theme / হালকা থিম" if st.session_state.theme == "dark"
-                     else "🌙 Dark theme / গাঢ় থিম", key="theme_toggle"):
+if st.sidebar.button(":material/light_mode: Light theme / হালকা থিম" if st.session_state.theme == "dark"
+                     else ":material/dark_mode: Dark theme / গাঢ় থিম", key="theme_toggle"):
     st.session_state.theme = "light" if st.session_state.theme == "dark" else "dark"
     st.rerun()
 THEME = st.session_state.theme
@@ -51,6 +52,17 @@ section[data-testid="stSidebar"] *{{color:var(--text)}}
 h1,h2,h3{{color:var(--text)}} .hero{{font-size:1.05rem;color:var(--muted)}}
 .stMarkdown,.stText,p,li,label{{color:var(--text)}}
 div[data-baseweb="select"]>div,div[data-baseweb="input"]>div{{background:var(--card);color:var(--text)}}
+.sec-head{{display:flex;align-items:center;gap:.65rem;margin:1.1rem 0 .45rem}}
+.sec-badge{{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;flex:0 0 38px;
+ border-radius:11px;color:var(--accent);background:var(--card);border:1px solid var(--border);
+ box-shadow:inset 0 -3px 0 var(--yellow)}}
+.sec-title{{margin:0!important;padding:0!important;line-height:1.25}}
+.line-icon{{display:block}}
+.hero-head{{display:flex;align-items:center;gap:.8rem}}
+.hero-badge{{display:inline-flex;align-items:center;justify-content:center;width:52px;height:52px;flex:0 0 52px;
+ border-radius:15px;color:#0B1220;background:var(--yellow);border:1px solid var(--border)}}
+.side-head{{display:flex;align-items:center;gap:.55rem;color:var(--text);font-weight:700;margin:.4rem 0 .2rem}}
+.side-head .line-icon{{color:var(--accent)}}
 </style>""", unsafe_allow_html=True)
 try: st.logo(os.path.join(ROOT0, "assets", "logo.svg"))
 except Exception: pass
@@ -85,7 +97,7 @@ def with_clock(label, fn, *args):
 
 def explain_button(key, task, data_text):
     """Button that asks the LLM to explain a table and keeps the text on screen after reruns."""
-    if st.button("Explain with AI", key=f"b_{key}", disabled=not has_key(), help=None if has_key() else "Add an LLM key first"):
+    if st.button(":material/auto_awesome: Explain with AI", key=f"b_{key}", disabled=not has_key(), help=None if has_key() else "Add an LLM key first"):
         try: st.session_state[f"t_{key}"] = (data_text, *with_clock("Writing explanation...", narrate, task, data_text, lang))
         except LLMError as e: st.error(f"LLM failed: {e}")
     saved = st.session_state.get(f"t_{key}")
@@ -105,7 +117,8 @@ con = base.cursor()   # each session run uses its own cursor on the shared table
 def q(sql):
     return base.cursor().execute(sql).fetchdf()
 
-st.title("NYC Taxi AI Analytics Platform")
+st.markdown(f'<div class="hero-head"><span class="hero-badge">{icon("taxi", 30)}</span>'
+            '<h1 style="margin:0">NYC Taxi AI Analytics Platform</h1></div>', unsafe_allow_html=True)
 st.caption(META)
 if is_sample:
     st.warning("SAMPLE DATA: real TLC download failed, showing a labelled synthetic sample. "
@@ -126,12 +139,13 @@ T = {
    trips="ট্রিপ", revenue="আয় (USD)", duration="গড় সময় (মিনিট)", fare="গড় ভাড়া (USD)", distance="গড় দূরত্ব (মাইল)",
    ask="জিজ্ঞেস করুন", question="প্রশ্ন", zone_search="জোন খুঁজুন", fare_calc="ভাড়া হিসাব",
    peak="ব্যস্ততম সময়", download_zip="সব chart ডাউনলোড (ZIP)", report_lang="রিপোর্টের ভাষা")}
-lang = "bn" if st.sidebar.radio("Language / ভাষা", ["English", "বাংলা"], horizontal=True) == "বাংলা" else "en"
+lang = "bn" if st.sidebar.radio(":material/language: Language / ভাষা", ["English", "বাংলা"], horizontal=True) == "বাংলা" else "en"
 L = T[lang]
 st.sidebar.image(os.path.join(ROOT0, "assets", "logo.svg"), width=90)
 
 # ---- shared filters -------------------------------------------------------
-st.sidebar.header(L["filters"])
+st.sidebar.markdown(f'<div class="side-head">{icon("filter", 20)}<span>{L["filters"]}</span></div>',
+                    unsafe_allow_html=True)
 boroughs = st.sidebar.multiselect(L["borough"],
     ["Manhattan","Queens","Brooklyn","Bronx","Staten Island","EWR"], default=[])
 payments = st.sidebar.multiselect(L["payment"], ["Credit card","Cash"], default=[])
@@ -157,7 +171,10 @@ if not kpis["trips"]:
 daily = fq(f"""SELECT pickup_date, count(*) trips, avg(fare_amount) avg_fare
     FROM trips WHERE {WHERE} GROUP BY 1 ORDER BY 1""")
 
-tab_over, tab_explore, tab_ai, tab_pred, tab_anom = st.tabs(L["tabs"])
+_tab_icons = [":material/dashboard:", ":material/explore:", ":material/psychology:",
+              ":material/trending_up:", ":material/warning:"]
+tab_over, tab_explore, tab_ai, tab_pred, tab_anom = st.tabs(
+    [f"{ic} {name}" for ic, name in zip(_tab_icons, L["tabs"])])
 
 with tab_over:
     half = max(1, len(daily)//2)
@@ -165,14 +182,14 @@ with tab_over:
         a, b = daily[col].iloc[:half].mean(), daily[col].iloc[half:].mean()
         return f"{100*(b-a)/a:+.1f}% vs first half" if a else None
     c = st.columns(5)
-    c[0].metric(L["trips"], f"{int(kpis['trips']):,}", delta("trips"), chart_data=daily["trips"].tolist(), chart_type="area")
-    c[1].metric(L["revenue"], f"{kpis['revenue']/1e6:,.1f}M" if kpis["revenue"] >= 1e6 else f"{kpis['revenue']:,.0f}")
-    c[2].metric(L["duration"], f"{kpis['avg_duration_min']:.1f}")
-    c[3].metric(L["fare"], f"{kpis['avg_fare']:.2f}", delta("avg_fare"), chart_data=daily["avg_fare"].tolist(), chart_type="line")
-    c[4].metric(L["distance"], f"{kpis['avg_distance']:.2f}")
+    c[0].metric(":material/directions_car: " + L["trips"], f"{int(kpis['trips']):,}", delta("trips"), chart_data=daily["trips"].tolist(), chart_type="area")
+    c[1].metric(":material/payments: " + L["revenue"], f"{kpis['revenue']/1e6:,.1f}M" if kpis["revenue"] >= 1e6 else f"{kpis['revenue']:,.0f}")
+    c[2].metric(":material/schedule: " + L["duration"], f"{kpis['avg_duration_min']:.1f}")
+    c[3].metric(":material/receipt_long: " + L["fare"], f"{kpis['avg_fare']:.2f}", delta("avg_fare"), chart_data=daily["avg_fare"].tolist(), chart_type="line")
+    c[4].metric(":material/route: " + L["distance"], f"{kpis['avg_distance']:.2f}")
     st.caption("✓ Verified: KPIs and deltas computed live from DuckDB on the filtered trips." if lang=="en"
                else "✓ যাচাই করা: KPI ও delta ফিল্টার করা ট্রিপ থেকে DuckDB-তে live হিসাব করা।")
-    st.subheader("Data quality card")
+    section(st, "Data quality card", "quality")
     quality_names = {"raw": "Raw rows", "outside_oct": "Outside October", "bad_duration": "Duration not between 0 and 180 min",
         "negative_money": "Negative fare or total", "bad_distance": "Zero or negative distance", "missing_passengers": "Missing passenger count (filled with 1)",
         "clean": "Rows after cleaning", "removed": "Rows removed", "duplicate_rows": "Exact duplicate rows",
@@ -198,8 +215,8 @@ with tab_explore:
     pk = peak_cell(heat)
     if pk:
         day = (DAYS_BN if lang == "bn" else DAYS)[pk["weekday"]]
-        st.metric(L["peak"], f"{day} {pk['hour']}:00", f"{pk['trips']:,} trips")
-    st.subheader(L["zone_search"])
+        st.metric(":material/bar_chart: " + L["peak"], f"{day} {pk['hour']}:00", f"{pk['trips']:,} trips")
+    section(st, L["zone_search"], "zone")
     zq = st.text_input(L["zone_search"], "", key="zone_q", placeholder="e.g. JFK / Midtown")
     if zq:
         zrows = con.execute(f"""SELECT pickup_zone, pickup_borough, count(*) trips, avg(total_amount) avg_total,
@@ -212,7 +229,7 @@ with tab_explore:
                 AND pickup_zone = ? GROUP BY 1 ORDER BY 1""", params + [zrows.iloc[0]["pickup_zone"]]).fetchdf()
             show(px.bar(zh, x="pickup_hour", y="trips", title=f"Trips by hour: {zrows.iloc[0]['pickup_zone']}",
                         color_discrete_sequence=["#14B8A6"]))
-    if st.button(L["download_zip"]):
+    if st.button(":material/archive: " + L["download_zip"]):
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
@@ -225,7 +242,7 @@ with tab_explore:
                       ax.set_xlabel("Hour"), ax.set_ylabel("Weekday"), ax.set_title("Peak hours"))),
                   "top_zones.png": png_of(lambda ax: ax.barh(all_zones.head(15)["pickup_zone"][::-1],
                       all_zones.head(15)["trips"][::-1], color="#14B8A6"))}
-        st.download_button(L["download_zip"], charts_zip(bundle), "nyc_taxi_charts.zip", "application/zip")
+        st.download_button(":material/download: " + L["download_zip"], charts_zip(bundle), "nyc_taxi_charts.zip", "application/zip")
     sample = fq(f"""SELECT pickup_borough, payment_label, fare_amount FROM trips
         WHERE {WHERE} ORDER BY hash(pickup_time) LIMIT 20000""")
     by = st.selectbox("Box plot by", ["pickup_borough", "payment_label"], format_func=label)
@@ -245,10 +262,10 @@ with tab_explore:
             GROUP BY 1,2""", params + [level]).fetchdf()
         show(stacked_bar(stacked, x="pickup_zone", place=f"busiest zones in {level}"))
     agg, secs = filtered_aggregate(con, filters, "pickup_borough")
-    st.subheader(f"Filtered aggregate by borough ({secs}s)")
+    section(st, f"Filtered aggregate by borough ({secs}s)", "table")
     st.dataframe(agg, width="stretch")
 
-    st.subheader("A/B compare" if lang=="en" else "A/B তুলনা")
+    section(st, "A/B compare" if lang=="en" else "A/B তুলনা", "compare")
     ab1, ab2, ab3 = st.columns(3)
     borough_opts = ["Manhattan","Queens","Brooklyn","Bronx","Staten Island"]
     ga = ab1.selectbox("Group A", borough_opts, index=0, key="ab_a")
@@ -273,12 +290,12 @@ with tab_ai:
              "Groq answers first (fast), Gemini is the backup. Without a Groq/Gemini key, "
              "a labelled rule-based demo answers a few fixed questions only.")
     if "memory" not in st.session_state: st.session_state.memory = Memory()
-    if st.button("Reset conversation memory"):
+    if st.button(":material/restart_alt: Reset conversation memory"):
         st.session_state.memory.reset(); st.session_state.pop("answer", None); st.success("Memory cleared.")
     memory_box = st.empty()
     question = st.text_input(L["question"] + " (English / বাংলা)", "কোন বরোতে সবচেয়ে লম্বা ট্রিপ হয়?" if lang=="bn" else "Which borough has the longest trips?")
     use_filters = st.checkbox("Apply the sidebar filters to my question", value=False)
-    if st.button(L["ask"], type="primary"):
+    if st.button(":material/send: " + L["ask"], type="primary"):
         text = json.dumps({k: v for k, v in filters.items() if v}, default=str) if use_filters else ""
         # Saved in the session, so changing the chart type or a filter does not lose the answer.
         st.session_state.answer = with_clock("Generating SQL, checking it, running it...", ask, base, schema,
@@ -309,7 +326,7 @@ with tab_ai:
             elif chosen != "table": st.info(f"This result does not fit a {chosen} chart.")
             st.dataframe(r["df"], width="stretch")
             st.download_button("Download result CSV", r["df"].to_csv(index=False), "result.csv", "text/csv")
-    st.subheader("Data story" if lang=="en" else "ডেটার গল্প")
+    section(st, "Data story" if lang=="en" else "ডেটার গল্প", "story")
     story_data = json.dumps({"kpis": {k: float(v) for k, v in kpis.items()},
         "peak": peak_cell(fq(f"SELECT weekday, pickup_hour, count(*) trips FROM trips WHERE {WHERE} GROUP BY 1,2")),
         "top_zones": fq(f"SELECT pickup_zone, count(*) trips FROM trips WHERE {WHERE} GROUP BY 1 ORDER BY 2 DESC LIMIT 5").to_dict("records")}, default=str)
@@ -317,12 +334,12 @@ with tab_ai:
                    "one action. Use only these verified numbers.", story_data)
     st.caption("✓ Verified numbers from DuckDB; the LLM only writes the story." if lang=="en"
                else "✓ সংখ্যাগুলো DuckDB থেকে যাচাই করা; LLM শুধু গল্পটা লেখে।")
-    st.subheader("Preset insights")
+    section(st, "Preset insights", "idea")
     for name, df in preset_insights(base, WHERE, params).items():
         with st.expander(name):
             st.dataframe(df, width="stretch")
             explain_button(name, PRESET_TASKS[name], df.round(2).to_csv(index=False))
-    st.subheader("Export report")
+    section(st, "Export report", "export")
     st.caption("Includes the filters, key numbers and the AI answer shown above.")
     narrative = (f"In October 2026 there were {int(kpis['trips']):,} cleaned trips in the current filter, "
                  f"revenue USD {kpis['revenue']:,.0f}, average duration {kpis['avg_duration_min']:.1f} minutes "
@@ -340,7 +357,7 @@ with tab_ai:
                      f"আয় USD {kpis['revenue']:,.0f}, গড় সময় {kpis['avg_duration_min']:.1f} মিনিট "
                      f"এবং গড় ভাড়া USD {kpis['avg_fare']:.2f}।")
     c1, c2 = st.columns(2)
-    if c1.button("Prepare reports"):      # built on request, so ordinary clicks stay fast
+    if c1.button(":material/description: Prepare reports"):      # built on request, so ordinary clicks stay fast
         with st.spinner("Building PDF and Word files..."):
             st.session_state.files = ((meta, rlang), r["question"] if r else None,
                 make_pdf(meta, report_kpis, report_quality, daily, narrative, ai, lang=rlang), make_docx(meta, report_kpis, report_quality, daily, narrative, ai, lang=rlang))
@@ -355,7 +372,7 @@ with tab_pred:
              "are excluded because they leak the answer. Time split: train Oct 1-20, test Oct 26-31.")
     if os.path.exists(os.path.join(ROOT, "results.json")):
         res = json.load(open(os.path.join(ROOT, "results.json")))
-        st.subheader("Model comparison (real run, saved in results.json)")
+        section(st, "Model comparison (real run, saved in results.json)", "model")
         st.dataframe(pd.DataFrame(res["prediction"]["metrics"]).T, width="stretch")
         imp = pd.DataFrame(res["prediction"]["importance"].items(), columns=["feature", "importance"])
         show(px.bar(imp.iloc[::-1], x="importance", y="feature", orientation="h", title="Permutation importance (scikit-learn MLP)"))
@@ -381,16 +398,16 @@ with tab_pred:
     hour = st.slider("Pickup hour", 0, 23, 17)
     weekday = st.selectbox("Weekday", ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"])
     passengers = st.slider("Passengers", 1, 6, 1)
-    st.subheader(L["fare_calc"])
+    section(st, L["fare_calc"], "fare")
     fc1, fc2 = st.columns(2)
     fc_dist = fc1.number_input("Distance (miles)", 0.1, 60.0, 5.0, 0.1)
     fc_hour = fc2.slider("Hour", 0, 23, 17, key="fc_hour")
     per_mile = float(fq(f"""SELECT avg(fare_amount / NULLIF(trip_distance,0)) pm FROM trips
         WHERE {WHERE} AND trip_distance BETWEEN 0.5 AND 30""").iloc[0]["pm"] or 3.5)
     est = fare_estimate(fc_dist, per_mile, hour=fc_hour)
-    st.metric(L["fare_calc"], f"${est['estimate']:.2f}",
+    st.metric(":material/payments: " + L["fare_calc"], f"${est['estimate']:.2f}",
               f"${est['low']:.2f} - ${est['high']:.2f} | ${est['per_mile']:.2f}/mile from filtered data")
-    if st.button("Predict trip time", type="primary"):
+    if st.button(":material/trending_up: Predict trip time", type="primary"):
         from ml.models import predict
         metrics, b = bundle()
         mins = predict(b, labels[pu], labels[do], hour, ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].index(weekday), passengers)
@@ -407,7 +424,7 @@ with tab_anom:
     def anom(where, values):
         from ml.models import anomalies
         return anomalies(base, where=where, params=values)
-    if st.button("Run anomaly detection", type="primary"): st.session_state.anom_on = True
+    if st.button(":material/radar: Run anomaly detection", type="primary"): st.session_state.anom_on = True
     if st.session_state.get("anom_on"):
         try: flagged, plot, typical, inj = anom(WHERE, tuple(params))
         except ValueError as e: st.info(f"Not enough data: {e}."); st.stop()

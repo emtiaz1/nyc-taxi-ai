@@ -1,11 +1,11 @@
-"""Extra v4 helpers: fare calculator, peak-hour summary, chart ZIP bundle."""
+"""Small helpers for the extra bits: fare estimate, peak hour, chart ZIP."""
 import io, zipfile
 
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 DAYS_BN = ["সোম", "মঙ্গল", "বুধ", "বৃহঃ", "শুক্র", "শনি", "রবি"]
 
 def fare_estimate(distance_mi, per_mile, base_fare=3.0, hour=None, passengers=1):
-    """Estimate fare from the data's average fare per mile.
+    """Rough fare guess using the average $/mile in the data.
 
     Returns dict(estimate, low, high, per_mile). Rush hours (7-9, 16-19 on
     weekdays is unknown here, so hour alone) add a 15% congestion uplift,
@@ -20,7 +20,7 @@ def fare_estimate(distance_mi, per_mile, base_fare=3.0, hour=None, passengers=1)
             "high": round(est * 1.2, 2), "per_mile": round(per_mile, 2)}
 
 def peak_cell(heat):
-    """Busiest (weekday, hour) cell from a weekday/pickup_hour/trips frame."""
+    """Find the busiest weekday+hour combo."""
     if heat is None or len(heat) == 0:
         return None
     row = heat.loc[heat["trips"].idxmax()]
@@ -28,7 +28,7 @@ def peak_cell(heat):
             "trips": int(row["trips"])}
 
 def charts_zip(named_pngs):
-    """Bundle {filename: png_bytes} into one ZIP download."""
+    """Pack the chart PNGs into one ZIP."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in named_pngs.items():
@@ -37,7 +37,7 @@ def charts_zip(named_pngs):
     return buf.getvalue()
 
 def ab_compare(a, b):
-    """Compare two numeric samples: means, % difference, Welch t, Cohen's d."""
+    """A vs B numbers: means, % gap, Welch t, Cohen's d."""
     import math
     a = [float(x) for x in a if x is not None]; b = [float(x) for x in b if x is not None]
     if len(a) < 2 or len(b) < 2:
