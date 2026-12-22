@@ -43,7 +43,7 @@ def test_bangla_reports():
     assert docx[:2] == b"PK" and len(docx) > 2000
 
 def test_assets_exist():
-    for rel in ("assets/logo.svg", "assets/icon.png", "assets/fonts/NotoSansBengali-Regular.ttf",
+    for rel in ("assets/logo.svg", "assets/icon.png", "assets/fonts/HindSiliguri-Regular.ttf", "assets/fonts/HindSiliguri-Bold.ttf",
                 ".streamlit/config.toml"):
         assert os.path.getsize(os.path.join(ROOT, rel)) > 100, rel
 

@@ -77,3 +77,14 @@ def test_rate_limit_waits_then_stops_without_a_score(monkeypatch):
         with pytest.raises(B.RateLimited): B._ask(progress=lambda m: None)
     wrong = {"error": "Query failed: column nope not found", "note": ""}      # a real mistake still counts
     monkeypatch.setattr(B, "ask", lambda *a, **k: wrong); assert B._ask() is wrong
+
+def test_pdf_joins_bangla_letters_and_keeps_english():
+    from reportlab.pdfbase.ttfonts import shapeStr
+    from reportlab.pdfbase import pdfmetrics
+    from reports.export import _pdf_styles, _rich
+    style = _pdf_styles()["Normal"]; font = pdfmetrics.getFont(style.fontName)
+    assert style.shaping and font.shapable          # needs uharfbuzz
+    assert all(ord(c) in font.face.charToGlyph for c in "AZaz09$&কখড়০৯")
+    word = "\u0995\u09cd\u09b7"                     # three characters, one joined letter
+    assert str(shapeStr(word, style.fontName, 10)) != word
+    assert _rich("a < b \u2192 c") == "a &lt; b -&gt; c"
