@@ -12,11 +12,12 @@ import streamlit as st
 
 from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, outlier_check, cleaning_steps, zone_geojson
 from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS, PROVIDERS, model_name
+import compare as cmp
 import eda
 from viz.charts import (dual_axis_line, zone_map, zone_map_dark, MAP_VIEWS, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
                         stacked_bar, choose_chart, chart_columns, chart_frame, day_names, auto_chart, label, set_theme)
 from reports.export import make_pdf, make_docx, make_xlsx, make_eval_pdf, result_chart, _chart_png
-from features import (fare_estimate, fare_line_sql, per_day, short_number, peak_cell, charts_zip, ab_compare, whatif_simulator,
+from features import (fare_estimate, fare_line_sql, per_day, short_number, peak_cell, charts_zip, whatif_simulator,
                       zone_recommendations, DAYS, DAYS_BN,
                       AnswerCache, answer_cache_key, is_followup)
 from icons import icon, section
@@ -306,13 +307,15 @@ with tab_over:
                    "Score = ৬০% সক্রিয় ঘণ্টায় আয় + ৪০% চাহিদা, ফিল্টার করা ট্রিপ থেকে। ৫০ ট্রিপের কম জোন বাদ।")
 
 with tab_explore:
-    ex_find, ex_clean, ex_eda, ex_more = st.tabs(["Key findings", "Data cleaning", "EDA", "Patterns and tools"] if lang == "en" else
-                                                 ["মূল তথ্য", "ডেটা পরিষ্কার", "EDA", "প্যাটার্ন ও টুল"])
+    # Compare, route and hourly map are worked out only while they are open.
+    ex_find, ex_clean, ex_eda, ex_cmp, ex_route, ex_busy, ex_more = st.tabs(
+        ["Key findings", "Data cleaning", "EDA", "Compare", "Route finder", "Hourly map", "Patterns and tools"] if lang == "en" else
+        ["মূল তথ্য", "ডেটা পরিষ্কার", "EDA", "তুলনা", "Route খোঁজা", "ঘণ্টার map", "প্যাটার্ন ও টুল"], key=f"explore_{lang}", on_change="rerun")
 
 @st.cache_data(show_spinner=False, max_entries=40)
 def eda_run(what, where, args, rows, *extra):
-    """Cached EDA numbers: same filters, no second calculation."""
-    return getattr(eda, what)(base.cursor(), where, list(args), *extra)
+    """Cached numbers for Explore: same filters, no second calculation."""
+    return getattr(eda if hasattr(eda, what) else cmp, what)(base.cursor(), where, list(args), *extra)
 eda_args = (WHERE, tuple(params), quality["clean"])
 
 with ex_find:
@@ -360,6 +363,86 @@ with ex_eda:
     show(eda.fare_chart(eda_run("fare_points", *eda_args)))
     st.caption("Standard trips follow a line: more miles, more fare. JFK trips have a flat fare, so they form a level row." if lang == "en" else
                "Standard ট্রিপে দূরত্ব বাড়লে ভাড়া বাড়ে। JFK ট্রিপের ভাড়া নির্দিষ্ট, তাই সেগুলো সমান সারিতে থাকে।")
+
+if ex_cmp.open:
+    with ex_cmp:
+        en = lang == "en"
+        st.caption("Pick two groups. Every trip that matches the sidebar filters is used. No AI." if en else "দুটি দল বাছুন। Sidebar এর ফিল্টারে মেলে এমন সব ট্রিপ ধরা হয়। AI ব্যবহার হয়নি।")
+        kind = st.selectbox("Compare by" if en else "কী দিয়ে তুলনা", list(cmp.KINDS), format_func=lambda k: cmp.KINDS[k][not en])
+        left, right = st.columns(2)
+        if kind == "dates":
+            day = lambda n: pd.Timestamp(2026, 10, n).date()
+            ga = left.date_input("Group A", (day(1), day(15)), min_value=OCT[0], max_value=OCT[1], key="cmp_da")
+            gb = right.date_input("Group B", (day(16), day(31)), min_value=OCT[0], max_value=OCT[1], key="cmp_db")
+            ready = len(ga) == 2 and len(gb) == 2
+            if not ready: st.info("Pick a start and an end date for both groups." if en else "দুই দলেরই শুরু ও শেষের তারিখ বাছুন।")
+            name_a, name_b = [f"{g[0]:%d %b} to {g[1]:%d %b}" if len(g) == 2 else "" for g in (ga, gb)]
+        else:
+            options = eda_run("choices", *eda_args, kind)
+            ready = len(options) > 1
+            if ready:
+                ga = name_a = left.selectbox("Group A", options, index=0, key=f"cmp_a_{kind}")
+                gb = name_b = right.selectbox("Group B", options, index=1, key=f"cmp_b_{kind}")
+            else: st.info("The filters leave only one group. Widen them in the sidebar." if en else "ফিল্টারে শুধু একটি দল থাকে। Sidebar এ ফিল্টার বাড়ান।")
+        if ready and ga == gb: st.info("Pick two different groups." if en else "দুটি আলাদা দল বাছুন।")
+        elif ready:
+            na, nb = eda_run("group_numbers", *eda_args, kind, ga), eda_run("group_numbers", *eda_args, kind, gb)
+            if not (na["trips"] and nb["trips"]): st.info("One group has no trips with these filters." if en else "এই ফিল্টারে একটি দলে কোনো ট্রিপ নেই।")
+            else:
+                result = cmp.compare(na, nb)
+                left.metric(name_a, f"{int(na['trips']):,} " + ("trips" if en else "ট্রিপ")); right.metric(name_b, f"{int(nb['trips']):,} " + ("trips" if en else "ট্রিপ"))
+                st.markdown("**" + ("Biggest differences" if en else "সবচেয়ে বড় পার্থক্য") + "**\n" + "".join(f"\n- {x.replace('$', chr(92) + '$')}" for x in cmp.summary(result, name_a, name_b, lang)))
+                show(cmp.difference_chart(result, name_a, name_b, lang))
+                st.dataframe(pd.DataFrame({"Measure": [cmp.title(k, lang) for k in result["key"]], name_a: [cmp.shown(k, x) for k, x in zip(result["key"], result["a"])],
+                    name_b: [cmp.shown(k, x) for k, x in zip(result["key"], result["b"])], "Difference": ["-" if pd.isna(x) else f"{x:+.1f}%" for x in result["diff"]]}), width="stretch", hide_index=True)
+                show(cmp.share_chart(eda_run("hour_share", *eda_args, kind, ga), eda_run("hour_share", *eda_args, kind, gb), name_a, name_b))
+                with st.expander("Statistics" if en else "পরিসংখ্যান"):
+                    tests = result.dropna(subset=["d"])
+                    st.dataframe(pd.DataFrame({"Measure": [cmp.title(k, lang) for k in tests["key"]], "Cohen's d": tests["d"].round(3), "Size": [cmp.size_word(d, lang) for d in tests["d"]],
+                                               "Welch's t": tests["t"].round(1)}), width="stretch", hide_index=True)
+                    st.caption("Cohen's d says how big a difference is next to the normal spread of trips. With this many trips Welch's t is large even for tiny differences, so trust d." if en else
+                               "ট্রিপগুলোর স্বাভাবিক ওঠানামার তুলনায় পার্থক্য কত বড়, Cohen's d সেটা বলে। এত বেশি ট্রিপে ছোট পার্থক্যেও Welch's t বড় আসে, তাই d দেখুন।")
+
+if ex_route.open:
+    with ex_route:
+        en = lang == "en"
+        st.caption("Typical cost and time between two zones, from real trips that match the filters. No AI." if en else "দুই zone এর মধ্যে সাধারণত কত খরচ ও সময় লাগে, ফিল্টারে মেলে এমন আসল ট্রিপ থেকে। AI ব্যবহার হয়নি।")
+        zones = eda_run("choices", *eda_args, "zone")
+        if not zones: st.info("No zones match these filters." if en else "এই ফিল্টারে কোনো zone নেই।")
+        else:
+            left, right = st.columns(2)
+            start = left.selectbox("From" if en else "কোথা থেকে", zones, index=zones.index("JFK Airport") if "JFK Airport" in zones else 0, key="route_from")
+            places = eda_run("destinations", *eda_args, start, 300)
+            ends = places["dropoff_zone"].tolist()
+            if not ends: st.info("No drop-offs from this zone with these filters." if en else "এই ফিল্টারে এখান থেকে কোনো ট্রিপ নেই।")
+            else:
+                end = right.selectbox("To (most common first)" if en else "কোথায় (বেশি ট্রিপ আগে)", ends, key="route_to")
+                r_, by_hour_ = eda_run("route", *eda_args, start, end)
+                for box, (a, b) in zip(st.columns(4), ((("Trips", "ট্রিপ")[not en], f"{int(r_['trips']):,}"), (("Typical total", "সাধারণ খরচ")[not en], f"${r_['total']:.2f}"),
+                                                       (("Typical time", "সাধারণ সময়")[not en], f"{r_['minutes']:.0f} min"), (("Distance", "দূরত্ব")[not en], f"{r_['miles']:.1f} mi"))): box.metric(a, b)
+                if r_["trips"] < 30: st.warning("Fewer than 30 trips, so these numbers are only a rough guide." if en else "৩০টির কম ট্রিপ, তাই সংখ্যাগুলো শুধু ধারণা দেয়।")
+                else: st.markdown(f"8 of 10 trips take between **{r_['low']:.0f} and {r_['high']:.0f} minutes**." if en else f"১০টির মধ্যে ৮টি ট্রিপে **{r_['low']:.0f} থেকে {r_['high']:.0f} মিনিট** লাগে।")
+                if len(by_hour_) > 1:
+                    quick, slow = by_hour_.loc[by_hour_["minutes"].idxmin()], by_hour_.loc[by_hour_["minutes"].idxmax()]
+                    st.markdown(f"Fastest around **{int(quick['pickup_hour'])}:00** ({quick['minutes']:.0f} min), slowest around **{int(slow['pickup_hour'])}:00** ({slow['minutes']:.0f} min)." if en else
+                                f"সবচেয়ে দ্রুত **{int(quick['pickup_hour'])}:00** টার দিকে ({quick['minutes']:.0f} মিনিট), সবচেয়ে ধীর **{int(slow['pickup_hour'])}:00** টার দিকে ({slow['minutes']:.0f} মিনিট)।")
+                    show(cmp.route_chart(by_hour_, start, end))
+                    st.caption(f"Green = fastest hour, red = slowest. Hours with fewer than {cmp.MIN_HOUR_TRIPS} trips are left out. Typical = median." if en else
+                               f"সবুজ = সবচেয়ে দ্রুত ঘণ্টা, লাল = সবচেয়ে ধীর। {cmp.MIN_HOUR_TRIPS}টির কম ট্রিপের ঘণ্টা বাদ। সাধারণ = median।")
+                st.markdown(f"**{'Where people go from' if en else 'এখান থেকে মানুষ কোথায় যায়:'} {start}**")
+                st.dataframe(places.head(10).assign(minutes=lambda d: d["minutes"].round(1), total=lambda d: d["total"].round(2)).rename(columns={"dropoff_zone": "Drop-off zone", "trips": "Trips",
+                    "minutes": "Median minutes", "total": "Median total (USD)"}), width="stretch", hide_index=True)
+
+if ex_busy.open:
+    with ex_busy:
+        en = lang == "en"
+        if not shapes: st.info("This map needs the TLC zone shapes, which are not used with sample data." if en else "এই map এ TLC zone এর আকৃতি লাগে, sample ডেটায় সেটা নেই।")
+        else:
+            st.caption("Press play, or drag the slider, to see which zones get busy in each hour. The average is per day, for the trips that match the filters. No AI." if en else
+                       "কোন ঘণ্টায় কোন zone ব্যস্ত হয় দেখতে play চাপুন বা slider টানুন। ফিল্টারে মেলে এমন ট্রিপের দৈনিক গড়। AI ব্যবহার হয়নি।")
+            grid, zone_names = eda_run("busy_zones", *eda_args)
+            show(cmp.busy_map(grid, zone_names, shapes, THEME == "dark", 8), key=f"busy_{THEME}", scrollZoom=False, displayModeBar=True)
+            st.caption("Each step on the color scale is 10 times more trips. The colors mean the same in every hour." if en else "রঙের প্রতি ধাপে ট্রিপ ১০ গুণ। সব ঘণ্টায় রঙের মানে একই।")
 
 with ex_more:
     heat = per_day(fq(f"SELECT weekday, pickup_hour, count(*) trips FROM trips WHERE {WHERE} GROUP BY 1,2"), daily["pickup_date"])
@@ -416,21 +499,6 @@ with ex_more:
     agg, secs = filtered_aggregate(con, filters, "pickup_borough")
     section(st, f"Filtered aggregate by borough ({secs}s)", "table")
     st.dataframe(agg, width="stretch")
-
-    section(st, "A/B compare" if lang=="en" else "A/B তুলনা", "compare")
-    ab1, ab2, ab3 = st.columns(3)
-    borough_opts = ["Manhattan","Queens","Brooklyn","Bronx","Staten Island"]
-    ga = ab1.selectbox("Group A", borough_opts, index=0, key="ab_a")
-    gb = ab2.selectbox("Group B", borough_opts, index=1, key="ab_b")
-    measure = ab3.selectbox("Measure", ["total_amount","duration_min","fare_amount","tip_amount"], key="ab_m")
-    samp = con.execute(f"""SELECT pickup_borough, {measure} v FROM trips WHERE {WHERE}
-        AND pickup_borough IN (?,?) ORDER BY hash(pickup_time) LIMIT 40000""", params+[ga,gb]).fetchdf()
-    try:
-        cmp_ = ab_compare(samp[samp.pickup_borough==ga]["v"].dropna(), samp[samp.pickup_borough==gb]["v"].dropna())
-        st.dataframe(pd.DataFrame([{**{"A": ga, "B": gb, "measure": measure}, **cmp_}]), width="stretch", hide_index=True)
-        st.caption("✓ Verified from sampled filtered trips. |t| > 2 ≈ significant; Cohen's d: 0.2 small, 0.5 medium, 0.8 large.")
-    except ValueError as e:
-        st.info(str(e))
 
     # Fare goes up or down, then what? Elasticity is an assumption, not data.
     section(st, L["whatif"], "whatif")

@@ -58,21 +58,6 @@ def charts_zip(named_pngs):
                 z.writestr(name if name.endswith(".png") else name + ".png", data)
     return buf.getvalue()
 
-def ab_compare(a, b):
-    """A vs B numbers: means, % gap, Welch t, Cohen's d."""
-    import math
-    a = [float(x) for x in a if x is not None]; b = [float(x) for x in b if x is not None]
-    if len(a) < 2 or len(b) < 2:
-        raise ValueError("need at least 2 values in each group")
-    ma, mb = sum(a)/len(a), sum(b)/len(b)
-    va = sum((x-ma)**2 for x in a)/(len(a)-1); vb = sum((x-mb)**2 for x in b)/(len(b)-1)
-    se = math.sqrt(va/len(a) + vb/len(b)) or 1e-9
-    pooled = math.sqrt(((len(a)-1)*va + (len(b)-1)*vb) / (len(a)+len(b)-2)) or 1e-9
-    return {"mean_a": round(ma, 3), "mean_b": round(mb, 3),
-            "diff_pct": round(100*(ma-mb)/mb, 2) if mb else None,
-            "welch_t": round((ma-mb)/se, 3), "cohens_d": round((ma-mb)/pooled, 3),
-            "n_a": len(a), "n_b": len(b)}
-
 # --- answer cache -------------------------------------------------------
 # Same question again? No point paying the LLM twice. Standalone questions
 # only though -- a follow-up like "show that by hour" depends on context.

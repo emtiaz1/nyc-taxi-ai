@@ -57,7 +57,8 @@ flowchart TD
 | `viz/`, `reports/` | Charts; PDF, Word and Excel export |
 | `ml/` | Trip-time models and Isolation Forest |
 | `eda.py` | Findings, cleaning steps, distributions and correlation on the Explore tab |
-| `features.py` | Fare estimate, peak hour, A/B compare, what-if, answer cache |
+| `compare.py` | Compare two groups, route finder and the hourly map |
+| `features.py` | Fare estimate, peak hour, what-if, answer cache |
 | `benchmark/`, `scripts/` | LLM benchmark and all experiments |
 | `tests/` | Automated tests |
 
