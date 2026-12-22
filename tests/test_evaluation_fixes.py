@@ -1,7 +1,7 @@
 """Fixes from the project evaluation: cleaning, per-mile, charts, peak, Excel."""
 import io
 import pandas as pd, pytest
-from data_layer.core import connect, make_sample, quality_report
+from data_layer.core import connect, make_sample, outlier_check, quality_report
 from features import fare_line_sql, per_day, peak_cell, short_number
 from reports.export import make_xlsx
 from viz.charts import auto_chart, choose_chart, chart_columns, day_names
@@ -93,3 +93,9 @@ def test_pdf_text_is_justified_but_sql_is_not():
     from reports.export import _pdf_styles
     styles = _pdf_styles()
     assert styles["Normal"].alignment == 4 and styles["Code left"].alignment == 0
+
+def test_outlier_check_matches_the_quality_card(con):
+    t, q = outlier_check(con).set_index("trip_group"), quality_report(con)
+    assert t.loc["All trips", "trips"] == q["clean"] and t.loc["All trips", "revenue_pct"] == 100
+    assert t.loc["Fare outliers", "trips"] == q["iqr_outliers_fare_amount"]
+    assert t.loc["Duration outliers", "trips"] == q["iqr_outliers_duration_min"]
