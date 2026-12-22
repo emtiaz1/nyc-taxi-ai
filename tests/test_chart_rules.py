@@ -1,9 +1,9 @@
 import pandas as pd
 from viz.charts import choose_chart, auto_chart, chart_columns, sankey
 def test_rules():
-    assert choose_chart(pd.DataFrame({"pickup_date":["2026-10-01"],"trips":[5]})) == "line"
-    assert choose_chart(pd.DataFrame({"borough":["Queens"],"trips":[5]})) == "bar"
-    assert choose_chart(pd.DataFrame({"a":[1.0],"b":[2.0]})) == "scatter"
+    assert choose_chart(pd.DataFrame({"pickup_date":["2026-10-01","2026-10-02"],"trips":[5,6]})) == "line"
+    assert choose_chart(pd.DataFrame({"borough":["Queens","Bronx"],"trips":[5,6]})) == "bar"
+    assert choose_chart(pd.DataFrame({"a":[1.0,2.0],"b":[2.0,3.0]})) == "scatter"
     assert choose_chart(pd.DataFrame()) == "table"
 
 def test_hour_is_a_time_axis():

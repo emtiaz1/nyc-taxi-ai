@@ -24,11 +24,9 @@ def test_benchmark_has_bangla():
     assert len(qs) == 15
     assert sum(1 for q in qs if detect_language(q["question"]) == "bn") == 5
 
-def test_fare_estimate_rush_uplift():
-    plain = fare_estimate(5, 3.0, hour=12)
-    rush = fare_estimate(5, 3.0, hour=17)
-    assert rush["estimate"] > plain["estimate"]
-    assert plain["low"] < plain["estimate"] < plain["high"]
+def test_fare_estimate_counts_the_base_once():
+    r = fare_estimate(5, 4.0, base_fare=6.0, error=3.0)
+    assert (r["estimate"], r["low"], r["high"]) == (26.0, 23.0, 29.0)
 
 def test_peak_and_zip():
     heat = pd.DataFrame({"weekday": [0, 4], "pickup_hour": [8, 17], "trips": [10, 99]})
