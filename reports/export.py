@@ -154,7 +154,7 @@ QUALITY_TEXT = {"raw": "Raw rows", "outside_oct": "Outside October", "bad_durati
     "negative_money": "Negative fare or total", "bad_distance": "Distance under 0.1 mile", "missing_passengers": "Missing passenger count (filled with 1)",
     "clean": "Rows after cleaning", "removed": "Rows removed", "duplicate_rows": "Exact duplicate rows"}
 
-def make_eval_pdf(results, model):
+def make_eval_pdf(results, model, team=""):
     """Evaluation results as a readable PDF: benchmark, phrasings, speed, models."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -166,6 +166,7 @@ def make_eval_pdf(results, model):
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=15*mm, bottomMargin=15*mm, title="Evaluation results")
     good, fine = sum(x["correct"] for x in b["results"]), sum(x["ok"] for x in p)
     story = [P("NYC Taxi AI: evaluation results", "Title"),
+             *([P(f"<b>Team:</b> {_rich(team)}")] if team else []),
              P(f"<b>Model tested:</b> {_rich(model)}"), P(f"<b>Questions answered correctly:</b> {good} of {b['n']}"),
              P(f"<b>Informal phrasings mapped to the right columns:</b> {fine} of {len(p)}")]
     if not b["llm_benchmark"]: story.append(P("<b>Not a valid AI benchmark: some answers did not come from an AI model.</b>"))
