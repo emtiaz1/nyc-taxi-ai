@@ -92,6 +92,11 @@ def _providers():
 
 PROVIDERS = ("Gemini", "Groq", "Groq (second model)")
 
+def model_name(provider):
+    """Exact model behind a provider label, for the evaluation report."""
+    return {"Gemini": _key("GEMINI_MODEL") or "gemini-3.5-flash-lite", "Groq": _key("GROQ_MODEL") or "openai/gpt-oss-120b",
+            "Groq (second model)": _key("GROQ_MODEL_2") or "qwen/qwen3.8-27b"}.get(provider, provider)
+
 def _checked(text, finish_reason):
     """'length' / 'MAX_TOKENS' finish reason = reply got cut off."""
     if str(finish_reason).lower() in ("length", "max_tokens"):
