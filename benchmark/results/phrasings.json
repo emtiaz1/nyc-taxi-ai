@@ -1,0 +1,120 @@
+[
+ {
+  "question": "How much money did cabs make each day?",
+  "must_use": [
+   "total_amount",
+   "pickup_date"
+  ],
+  "ok": true,
+  "missing": [],
+  "sql": "SELECT pickup_date, SUM(total_amount) AS revenue FROM trips GROUP BY pickup_date ORDER BY pickup_date LIMIT 1000",
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "What was the income from Queens?",
+  "must_use": [
+   "total_amount",
+   "pickup_borough"
+  ],
+  "ok": true,
+  "missing": [],
+  "sql": "SELECT SUM(total_amount) AS income FROM trips WHERE pickup_borough = 'Queens' LIMIT 1000",
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "Which neighborhood is busiest?",
+  "must_use": [
+   "pickup_zone"
+  ],
+  "ok": true,
+  "missing": [],
+  "sql": "SELECT pickup_zone AS neighborhood, COUNT(*) AS trip_count FROM trips GROUP BY pickup_zone ORDER BY trip_count DESC LIMIT 1000",
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "How long does a ride usually take?",
+  "must_use": [
+   "duration_min"
+  ],
+  "ok": true,
+  "missing": [],
+  "sql": "SELECT AVG(duration_min) AS avg_duration_min FROM trips LIMIT 1000",
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "Are people more generous at night?",
+  "must_use": [
+   "tip_amount",
+   "payment_label",
+   "pickup_hour"
+  ],
+  "ok": false,
+  "missing": [
+   "tip_amount",
+   "payment_label",
+   "pickup_hour"
+  ],
+  "sql": null,
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "How far do passengers travel on Sundays?",
+  "must_use": [
+   "trip_distance",
+   "weekday"
+  ],
+  "ok": true,
+  "missing": [],
+  "sql": "SELECT AVG(trip_distance) AS avg_distance_miles FROM trips WHERE weekday = 6 LIMIT 1000",
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "Do people pay with cash or card more often?",
+  "must_use": [
+   "payment_label"
+  ],
+  "ok": true,
+  "missing": [],
+  "sql": "SELECT payment_label, COUNT(*) AS trip_count FROM trips GROUP BY payment_label ORDER BY trip_count DESC LIMIT 1000",
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "When does traffic move slowest?",
+  "must_use": [
+   "speed_mph",
+   "pickup_hour"
+  ],
+  "ok": false,
+  "missing": [
+   "speed_mph",
+   "pickup_hour"
+  ],
+  "sql": null,
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "Where do airport passengers from JFK go?",
+  "must_use": [
+   "pickup_zone",
+   "dropoff_zone"
+  ],
+  "ok": false,
+  "missing": [
+   "pickup_zone",
+   "dropoff_zone"
+  ],
+  "sql": null,
+  "provider": "Groq (second model)"
+ },
+ {
+  "question": "Is rush hour more expensive?",
+  "must_use": [
+   "pickup_hour",
+   "total_amount|fare_amount"
+  ],
+  "ok": true,
+  "missing": [],
+  "sql": "SELECT CASE WHEN weekday < 5 AND pickup_hour IN (7, 8, 16, 17, 18) THEN 'Rush Hour' ELSE 'Non-Rush Hour' END AS period_type, SUM(total_amount) / SUM(trip_distance) AS cost_per_mile FROM trips GROUP BY 1 ORDER BY cost_per_mile DESC LIMIT 1000",
+  "provider": "Groq (second model)"
+ }
+]

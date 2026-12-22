@@ -1,106 +1,148 @@
 {
+ "llm_benchmark": true,
+ "tested_provider": "Groq (second model)",
  "accuracy": 1.0,
  "n": 10,
  "results": [
-  {
-   "id": 1,
-   "type": "simple",
-   "question": "How many trips were there in total?",
-   "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
-   "retries": 0,
-   "seconds": 4.32,
-   "sql": "SELECT COUNT(*) AS trips, SUM(total_amount) AS revenue FROM trips LIMIT 1000"
-  },
   {
    "id": 2,
    "type": "simple",
    "question": "What was the total revenue by borough?",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.47,
-   "sql": "SELECT pickup_borough, SUM(total_amount) AS revenue, COUNT(*) AS trips FROM trips GROUP BY pickup_borough ORDER BY revenue DESC LIMIT 1000"
+   "seconds": 0.93,
+   "sql": "SELECT pickup_borough, SUM(total_amount) AS total_revenue FROM trips GROUP BY pickup_borough ORDER BY total_revenue DESC LIMIT 1000",
+   "answer": "**Manhattan generated the highest total revenue at $100,465,480.85, significantly exceeding all other boroughs.**\n\n- Manhattan's revenue was approximately 4.16 times that of Queens, the second-highest at $24,168,697.27.\n- The combined revenue of the Bronx ($895,945.36), Unknown ($138,221.63), N/A ($60,341.14), Staten Island ($29,314.88), and EWR ($2,785.04) was less than 1% of Manhattan's total.",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   },
   {
    "id": 3,
    "type": "simple",
    "question": "Which borough has the longest trips on average?",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.32,
-   "sql": "SELECT pickup_borough, AVG(duration_min) AS avg_duration_min, COUNT(*) AS trips FROM trips GROUP BY pickup_borough ORDER BY avg_duration_min DESC LIMIT 1000"
+   "seconds": 0.71,
+   "sql": "SELECT pickup_borough, AVG(duration_min) AS avg_duration_min FROM trips GROUP BY pickup_borough ORDER BY avg_duration_min DESC LIMIT 1000",
+   "answer": "**Queens has the longest average trip duration at 37.52 minutes.**\n- Queens leads with an average of 37.52 minutes, which is 8.52 minutes longer than the second-longest, Staten Island (29.01 minutes).\n- Manhattan has the shortest average duration at 16.82 minutes, significantly lower than the top three boroughs.",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   },
   {
    "id": 4,
    "type": "filtered",
    "question": "What is the average tip rate by borough for card payments?",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.59,
-   "sql": "SELECT pickup_borough, AVG(tip_amount / NULLIF(fare_amount, 0)) AS tip_rate, AVG(tip_amount) AS avg_tip, COUNT(*) AS trips FROM trips WHERE payment_label = 'Credit card' GROUP BY pickup_borough ORDER BY tip_rate DESC LIMIT 1000"
+   "seconds": 1.29,
+   "sql": "SELECT pickup_borough, AVG(tip_amount / fare_amount) AS avg_tip_rate FROM trips WHERE payment_label = 'Credit card' AND fare_amount > 0 GROUP BY pickup_borough ORDER BY avg_tip_rate DESC LIMIT 1000",
+   "answer": "**Manhattan has the highest average tip rate at 0.25, while the Bronx has the lowest at 0.05.**\n\n- Manhattan (0.25) and Unknown (0.24) show the highest tip rates, exceeding 0.20.\n- The Bronx (0.05) and Staten Island (0.15) have the lowest rates, with the Bronx being less than one-third of Manhattan's rate.",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   },
   {
    "id": 5,
    "type": "filtered",
    "question": "How many trips happened in rush hour by hour?",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.1,
-   "sql": "SELECT pickup_hour, COUNT(*) AS trips FROM trips WHERE weekday < 5 AND pickup_hour IN (7, 8, 16, 17, 18) GROUP BY pickup_hour ORDER BY pickup_hour LIMIT 1000"
+   "seconds": 0.9,
+   "sql": "SELECT pickup_hour, COUNT(*) AS trip_count FROM trips WHERE weekday < 5 AND pickup_hour IN (7, 8, 16, 17, 18) GROUP BY pickup_hour ORDER BY pickup_hour LIMIT 1000",
+   "answer": "**Rush hour trips peaked at 176,848 during the 6 PM hour.**\n- Morning rush hour saw 111,999 trips at 7 AM and 139,097 trips at 8 AM.\n- Evening rush hour was consistently higher, with 144,816 trips at 4 PM, 167,210 at 5 PM, and 176,848 at 6 PM.",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   },
   {
    "id": 6,
    "type": "filtered",
    "question": "Compare weekday and weekend trips",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.18,
-   "sql": "SELECT is_weekend, COUNT(*) AS trips, AVG(total_amount) AS avg_total, AVG(duration_min) AS avg_duration_min FROM trips GROUP BY is_weekend ORDER BY is_weekend LIMIT 1000"
+   "seconds": 1.62,
+   "sql": "SELECT is_weekend, COUNT(*) AS trip_count, COUNT(DISTINCT pickup_date) AS day_count, COUNT(*) / COUNT(DISTINCT pickup_date) AS trips_per_day, AVG(duration_min) AS avg_duration_min, AVG(trip_distance) AS avg_distance_miles, SUM(total_amount) / SUM(trip_distance) AS cost_per_mile FROM trips GROUP BY is_weekend ORDER BY is_weekend LIMIT 1000",
+   "answer": "**Weekend trips are more frequent per day but slightly shorter and cheaper per mile than weekday trips.**\n- **Frequency:** Weekends average 144,464.11 trips per day, compared to 127,702.23 on weekdays.\n- **Duration & Cost:** Weekend trips last 18.43 minutes on average (vs. 19.13 on weekdays) and cost $6.47 per mile (vs. $6.55 on weekdays).",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   },
   {
    "id": 7,
    "type": "time/ranking",
    "question": "Show daily revenue",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.19,
-   "sql": "SELECT pickup_date, SUM(total_amount) AS revenue, COUNT(*) AS trips FROM trips GROUP BY pickup_date ORDER BY pickup_date LIMIT 1000"
+   "seconds": 0.95,
+   "sql": "SELECT pickup_date, SUM(total_amount) AS daily_revenue FROM trips GROUP BY pickup_date ORDER BY pickup_date LIMIT 1000",
+   "answer": "**Daily revenue in October 2026 ranged from $3.11M to $5.28M, with a clear upward trend toward month-end.**\n- The lowest daily revenue was $3,110,705.53 on October 12, while the highest was $5,284,678.99 on October 31.\n- Revenue generally increased in the final week, peaking on the last day of the month at $5.28M.",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   },
   {
    "id": 8,
    "type": "time/ranking",
-   "question": "What are the top pickup zones?",
+   "question": "What are the top 15 pickup zones by number of trips?",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.61,
-   "sql": "SELECT pickup_zone, COUNT(*) AS trips, AVG(total_amount) AS avg_total FROM trips GROUP BY pickup_zone ORDER BY trips DESC LIMIT 15"
+   "seconds": 1.27,
+   "sql": "SELECT pickup_zone, COUNT(*) AS trip_count FROM trips GROUP BY pickup_zone ORDER BY trip_count DESC LIMIT 15",
+   "answer": "**Upper East Side South leads all pickup zones with 193,471 trips.**\n- The top three zones (Upper East Side South, Upper East Side North, and Midtown Center) each exceed 163,000 trips.\n- The 15th-ranked zone, Midtown North, has 103,980 trips, which is approximately 46% fewer than the top zone.",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   },
   {
    "id": 9,
    "type": "follow-up",
    "question": "Show that by hour",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.13,
-   "sql": "SELECT pickup_hour, COUNT(*) AS trips, AVG(duration_min) AS avg_duration_min FROM trips GROUP BY pickup_hour ORDER BY pickup_hour LIMIT 1000"
+   "seconds": 1.08,
+   "sql": "SELECT pickup_hour, COUNT(*) AS trips FROM trips GROUP BY pickup_hour ORDER BY pickup_hour LIMIT 1000",
+   "answer": "**Trip volume peaks in the evening, reaching a maximum of 266,858 trips at 21:00.**\n\n- The lowest activity occurs at 04:00 with 35,149 trips, which is roughly 13% of the peak volume.\n- Trips increase steadily from 06:00 (71,417) to 21:00 (266,858), showing a consistent upward trend during the day.\n- After the 21:00 peak, volume declines to 206,720 by 23:00, remaining significantly higher than early morning levels.",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   },
   {
    "id": 10,
    "type": "unanswerable",
    "question": "What was the weather during the trips?",
    "correct": true,
-   "provider": "rule-based fallback (no LLM key)",
+   "provider": "Groq (second model)",
    "retries": 0,
-   "seconds": 0.06,
-   "sql": null
+   "seconds": 0.38,
+   "sql": null,
+   "answer": "The trips table does not contain any weather data (e.g., temperature, precipitation, or weather conditions).",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
+  },
+  {
+   "id": 12,
+   "type": "bangla-simple",
+   "question": "বরো অনুযায়ী মোট আয় কত?",
+   "correct": true,
+   "provider": "Groq (second model)",
+   "retries": 0,
+   "seconds": 0.88,
+   "sql": "SELECT pickup_borough, SUM(total_amount) AS total_revenue FROM trips GROUP BY pickup_borough ORDER BY total_revenue DESC LIMIT 1000",
+   "answer": "**Manhattan-এ মোট আয় অন্য সব বরোর চেয়ে অনেক বেশি।**\n\n- Manhattan-এর আয় $100,465,480.85, যা Queens ($24,168,697.27) এবং Brooklyn ($5,703,741.87)-এর চেয়ে অনেক বেশি।\n- Bronx ($895,945.36), Unknown ($138,221.63), N/A ($60,341.14), Staten Island ($29,314.88) এবং EWR ($2,785.04)-এর আয় তুলনামূলকভাবে কম।",
+   "error": null,
+   "format_ok": true,
+   "completeness_1_to_5": null
   }
  ]
 }
