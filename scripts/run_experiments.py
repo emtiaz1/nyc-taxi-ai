@@ -1,4 +1,4 @@
-"""Run real experiments (quality, query timing, models, anomalies, benchmark) -> results.json."""
+"""Run the experiments and dump everything into results.json."""
 import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
@@ -13,7 +13,7 @@ if __name__ == "__main__":
     for i in range(20):
         _, s = filtered_aggregate(con, {"hour_range": (7,9)}, "pickup_borough"); times.append(s)
     out["query_seconds"] = {"median": float(np.median(times)), "p95": float(np.quantile(times, .95)), "runs": 20}
-    # Load-format trade-off for the report (Task A4): time and memory on the same file.
+    # Same file, different formats: time vs memory, for the report.
     import pandas as pd
     t0 = time.perf_counter(); frame = pd.read_parquet(trip); load_s = time.perf_counter() - t0
     t0 = time.perf_counter(); frame[frame.tpep_pickup_datetime.dt.hour.between(7, 9)].groupby("PULocationID").total_amount.agg(["count", "sum", "mean", "min", "max"])

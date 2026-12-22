@@ -1,4 +1,4 @@
-"""Download real Oct-2026 TLC data, profile it, write schema.json + quality.json."""
+"""Grab the real Oct-2026 data, profile it, write schema/quality JSON."""
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data_layer.core import ensure_data, connect, quality_report, schema_dict, zone_geojson
