@@ -1,4 +1,28 @@
-"""One-click PDF and Word report export (dataset, filters, KPIs, narrative, charts)."""
+"""One-click PDF and Word report export (dataset, filters, KPIs, narrative, charts).
+English and Bangla: Bangla uses the bundled Noto Sans Bengali font for PDF;
+Word uses the same font name (falls back to a system Bangla font if absent)."""
+import os
+HEADINGS = {
+ "en": {"title": "NYC Taxi AI Analytics Platform", "kpis": "Key numbers", "quality": "Data quality",
+        "daily": "Daily trips and average fare", "narrative": "Narrative", "ai": "AI Assistant answer",
+        "question": "Question", "by": "Answered by", "sql": "SQL"},
+ "bn": {"title": "NYC ট্যাক্সি AI অ্যানালিটিক্স প্ল্যাটফর্ম", "kpis": "মূল সংখ্যা", "quality": "ডেটার মান",
+        "daily": "দৈনিক ট্রিপ ও গড় ভাড়া", "narrative": "বিবরণ", "ai": "AI সহকারীর উত্তর",
+        "question": "প্রশ্ন", "by": "উত্তর দিয়েছে", "sql": "SQL"}}
+_FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "fonts")
+
+def _bn_font():
+    """Register bundled Noto Sans Bengali for reportlab; return font name or None."""
+    try:
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        if "NotoBengali" not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont("NotoBengali", os.path.join(_FONT_DIR, "NotoSansBengali-Regular.ttf")))
+            pdfmetrics.registerFont(TTFont("NotoBengali-Bold", os.path.join(_FONT_DIR, "NotoSansBengali-Bold.ttf")))
+            pdfmetrics.registerFontFamily("NotoBengali", normal="NotoBengali", bold="NotoBengali-Bold", italic="NotoBengali")
+        return "NotoBengali"
+    except Exception:
+        return None
 import io
 import matplotlib
 matplotlib.use("Agg")
@@ -37,30 +61,33 @@ def _cells(df, rows=15, cols=6):
     d = df.iloc[:rows, :cols]
     return [list(map(str, d.columns))] + [[f"{v:,.2f}" if isinstance(v, float) else str(v) for v in r] for r in d.itertuples(index=False)]
 
-def make_pdf(meta, kpis, quality, daily, narrative, ai=None):
+def make_pdf(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
     """Return PDF bytes. ai = {question, sql, answer, caption, provider, df, chart} adds the AI answer."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Image
     from reportlab.lib.styles import getSampleStyleSheet
+    H = HEADINGS.get(lang, HEADINGS["en"])
     buf = io.BytesIO(); styles = getSampleStyleSheet()
+    if lang == "bn" and _bn_font():
+        for s in styles.byName.values(): s.fontName = "NotoBengali"
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=15*mm, bottomMargin=15*mm)
-    story = [Paragraph("NYC Taxi AI Analytics Platform", styles["Title"]),
+    story = [Paragraph(H["title"], styles["Title"]),
              Paragraph(meta, styles["Normal"]), Spacer(1,4*mm),
-             Paragraph("Key numbers", styles["Heading2"]),
+             Paragraph(H["kpis"], styles["Heading2"]),
              Table([[k, f"{v:,.2f}" if isinstance(v,float) else f"{v:,}"] for k,v in kpis.items()]),
-             Spacer(1,4*mm), Paragraph("Data quality", styles["Heading2"]),
+             Spacer(1,4*mm), Paragraph(H["quality"], styles["Heading2"]),
              Table([[k, f"{v:,}"] for k,v in quality.items() if isinstance(v,int)]),
-             Spacer(1,4*mm), Paragraph("Daily trips and average fare", styles["Heading2"]),
+             Spacer(1,4*mm), Paragraph(H["daily"], styles["Heading2"]),
              Image(_chart_png(daily), width=170*mm, height=68*mm),
-             Spacer(1,4*mm), Paragraph("Narrative", styles["Heading2"]),
+             Spacer(1,4*mm), Paragraph(H["narrative"], styles["Heading2"]),
              Paragraph(narrative.replace("\n","<br/>"), styles["Normal"])]
     if ai:
         from xml.sax.saxutils import escape
         from reportlab.lib import colors
-        story += [Spacer(1,4*mm), Paragraph("AI Assistant answer", styles["Heading2"]),
-                  Paragraph(f"<b>Question:</b> {escape(ai['question'])}", styles["Normal"]),
-                  Paragraph(f"<b>Answered by:</b> {escape(ai['provider'])}", styles["Normal"]), Spacer(1,2*mm)]
+        story += [Spacer(1,4*mm), Paragraph(H["ai"], styles["Heading2"]),
+                  Paragraph(f"<b>{H['question']}:</b> {escape(ai['question'])}", styles["Normal"]),
+                  Paragraph(f"<b>{H['by']}:</b> {escape(ai['provider'])}", styles["Normal"]), Spacer(1,2*mm)]
         story += [Paragraph(("&bull; " if b else "") + escape(t), styles["Normal"]) for b, t in _plain(ai["answer"])]
         if ai.get("chart"): story += [Spacer(1,3*mm), Image(io.BytesIO(ai["chart"]), width=165*mm, height=74*mm)]
         if ai.get("caption"): story.append(Paragraph(f"<i>{escape(ai['caption'])}</i>", styles["Normal"]))
@@ -69,29 +96,33 @@ def make_pdf(meta, kpis, quality, daily, narrative, ai=None):
             t = Table([[Paragraph(escape(c), small) for c in row] for row in _cells(ai["df"])], repeatRows=1)
             t.setStyle([("GRID",(0,0),(-1,-1),0.4,colors.grey), ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#dbeafe"))])
             story += [Spacer(1,3*mm), t]
-        story += [Spacer(1,3*mm), Paragraph(f"<b>SQL:</b> {escape(ai['sql'] or 'none')}", styles["Normal"])]
+        story += [Spacer(1,3*mm), Paragraph(f"<b>{H['sql']}:</b> {escape(ai['sql'] or 'none')}", styles["Normal"])]
     doc.build(story); return buf.getvalue()
 
-def make_docx(meta, kpis, quality, daily, narrative, ai=None):
+def make_docx(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
     """Return Word (.docx) bytes, with the same optional AI answer as the PDF."""
     from docx import Document
     from docx.shared import Mm
-    d = Document(); d.add_heading("NYC Taxi AI Analytics Platform", 0); d.add_paragraph(meta)
-    d.add_heading("Key numbers", 1)
+    H = HEADINGS.get(lang, HEADINGS["en"])
+    d = Document()
+    if lang == "bn":
+        d.styles["Normal"].font.name = "Noto Sans Bengali"
+    d.add_heading(H["title"], 0); d.add_paragraph(meta)
+    d.add_heading(H["kpis"], 1)
     t = d.add_table(rows=0, cols=2); t.style = "Light Grid Accent 1"
     for k,v in kpis.items():
         c = t.add_row().cells; c[0].text = str(k); c[1].text = f"{v:,.2f}" if isinstance(v,float) else f"{v:,}"
-    d.add_heading("Data quality", 1)
+    d.add_heading(H["quality"], 1)
     t = d.add_table(rows=0, cols=2); t.style = "Light Grid Accent 1"
     for k,v in quality.items():
         if isinstance(v,int):
             c = t.add_row().cells; c[0].text = str(k); c[1].text = f"{v:,}"
-    d.add_heading("Daily trips and average fare", 1)
+    d.add_heading(H["daily"], 1)
     d.add_picture(_chart_png(daily), width=Mm(170))
-    d.add_heading("Narrative", 1); d.add_paragraph(narrative)
+    d.add_heading(H["narrative"], 1); d.add_paragraph(narrative)
     if ai:
-        d.add_heading("AI Assistant answer", 1)
-        d.add_paragraph(f"Question: {ai['question']}"); d.add_paragraph(f"Answered by: {ai['provider']}")
+        d.add_heading(H["ai"], 1)
+        d.add_paragraph(f"{H['question']}: {ai['question']}"); d.add_paragraph(f"{H['by']}: {ai['provider']}")
         for bullet, text in _plain(ai["answer"]): d.add_paragraph(text, style="List Bullet" if bullet else None)
         if ai.get("chart"): d.add_picture(io.BytesIO(ai["chart"]), width=Mm(165))
         if ai.get("caption"): d.add_paragraph(ai["caption"], style="Caption")
@@ -99,5 +130,5 @@ def make_docx(meta, kpis, quality, daily, narrative, ai=None):
             rows = _cells(ai["df"]); t = d.add_table(rows=0, cols=len(rows[0])); t.style = "Light Grid Accent 1"
             for row in rows:
                 for cell, text in zip(t.add_row().cells, row): cell.text = text
-        d.add_heading("SQL", 2); d.add_paragraph(ai["sql"] or "none")
+        d.add_heading(H["sql"], 2); d.add_paragraph(ai["sql"] or "none")
     buf = io.BytesIO(); d.save(buf); return buf.getvalue()
