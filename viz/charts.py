@@ -66,8 +66,8 @@ def heatmap(df):
     """Chart 3: weekday x hour heatmap."""
     piv = df.pivot(index="weekday", columns="pickup_hour", values="trips").fillna(0)
     piv.index = [DAYS[int(i)] for i in piv.index]
-    fig = px.imshow(piv, labels=dict(x="Hour of day", y="Weekday", color="Trips"),
-                    title="Trips by weekday and hour", color_continuous_scale=SCALE, aspect="auto")
+    fig = px.imshow(piv, labels=dict(x="Hour of day", y="Weekday", color="Trips per day"),
+                    title="Average trips per day, by weekday and hour", color_continuous_scale=SCALE, aspect="auto")
     return fig
 
 def box_plot(df, by="pickup_borough"):
@@ -119,26 +119,58 @@ def _axes(df):
     """Sort columns into time / category / number. Hour counts as time."""
     time_c = [c for c in df.columns if c.lower() in TIME_COLS or pd.api.types.is_datetime64_any_dtype(df[c])]
     num = [c for c in df.columns if c not in time_c and pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c])]
-    return time_c, [c for c in df.columns if c not in time_c and c not in num], num
+    cats = [c for c in df.columns if c not in time_c and c not in num]
+    # A yes/no flag next to a real label (zone + is_cheapest) is not a second category.
+    labels = [c for c in cats if not pd.api.types.is_bool_dtype(df[c])]
+    if labels: cats = labels
+    # IDs and rank numbers are numeric but nobody wants them plotted.
+    real = [c for c in num if not (c.lower().endswith("_id") or c.lower() in ("rank", "row_number", "rn"))]
+    return time_c, cats, real or num
+
+COUNT_WORDS = ("how many", "number of", "count", "busiest", "most trips", "top pickup", "popular", "কতগুলো", "ব্যস্ত")
+
+def pick_metric(num, question="", metric=None):
+    """Which number answers the question? The LLM names it (metric); if it did
+    not, match words of the question, and leave plain counts for last."""
+    if metric in num: return metric
+    if len(num) < 2 or not question: return num[0] if num else None
+    q = question.lower()
+    is_count = lambda c: "trip" in c.lower() and not any(w in c.lower() for w in ("avg", "distance", "per", "pct")) or c.lower() in ("n", "count")
+    if any(w in q for w in COUNT_WORDS):
+        return next((c for c in num if is_count(c)), num[0])
+    words = {w[:5] for w in q.replace("_", " ").replace("?", " ").split() if len(w) > 2}
+    score = lambda c: (sum(p[:5] in words for p in c.lower().split("_") if len(p) > 2), not is_count(c))
+    return max(num, key=score)      # max keeps the first one on a tie
+
+def chart_frame(df, kind, x):
+    """Rows ready to draw: a line runs in time order, weekday 0-6 become names."""
+    ordered = pd.api.types.is_numeric_dtype(df[x]) or pd.api.types.is_datetime64_any_dtype(df[x])
+    return day_names(df.sort_values(x) if kind == "line" and ordered else df)
+
+def day_names(df):
+    """Weekday 0-6 -> Mon-Sun. Nobody reads 'day 6' as Sunday."""
+    if df is None or "weekday" not in df or not pd.api.types.is_numeric_dtype(df["weekday"]): return df
+    return df.assign(weekday=df["weekday"].map(lambda v: DAYS[int(v)] if pd.notna(v) and 0 <= v <= 6 else str(v)))
 
 def choose_chart(df):
-    """Simple rules: time+number = line, category+number = bar, and so on."""
-    if df is None or len(df) < 1 or len(df.columns) < 2: return "table"
+    """Simple rules: time+number = line, category+number = bar, and so on.
+    One row is not a chart (a single dot says nothing), so it stays a table."""
+    if df is None or len(df) < 2 or len(df.columns) < 2: return "table"
     time_c, cats, num = _axes(df)
     if len(cats) > 1 or not num: return "table"
     if time_c and not cats: return "line"
     if cats: return "bar"
     return "scatter" if len(num) >= 2 else "table"
 
-def chart_columns(df, kind):
+def chart_columns(df, kind, question="", metric=None):
     """Which x/y auto_chart picked, so exports match. None if nothing fits."""
     time_c, cats, num = _axes(df)
     if kind == "scatter": return (num[0], num[1]) if len(num) >= 2 else None
     x = (time_c + cats + num)[0]
     y = [c for c in num if c != x]
-    return (x, y[0]) if y else None
+    return (x, pick_metric(y, question, metric)) if y else None
 
-def auto_chart(df, kind=None):
+def auto_chart(df, kind=None, question="", metric=None):
     """Draw the chosen chart. None = just show the table."""
     kind = kind or choose_chart(df)
     if kind == "table" or df is None or len(df) == 0: return None
@@ -151,18 +183,17 @@ def auto_chart(df, kind=None):
         return px.scatter(df, x=num[0], y=num[1], hover_name=cats[0] if cats else None,
                           title=f"{label(num[1])} vs {label(num[0]).lower()}" + (" (sampled for display)" if sampled else ""),
                           color_discrete_sequence=[COLORS["trips"]], labels={c: label(c) for c in df.columns})
-    x = (time_c + cats + num)[0]
-    y = [c for c in num if c != x]
-    if kind not in ("line", "bar") or not y: return None
-    d = df.assign(**{x: df[x].astype(str)}) if x in cats else df
-    if kind == "line": d = d.sort_values(x)
+    picked = chart_columns(df, kind, question, metric)
+    if kind not in ("line", "bar") or not picked: return None
+    x, y = picked
+    d = df.assign(**{x: df[x].astype(str)}) if x in cats else chart_frame(df, kind, x)
     # Aggregates are already small. Only trim silly cases: >50 bars keep the
     # top 50, >500 line points get thinned evenly. Full result stays in table.
     note = ""
     if kind == "bar" and len(d) > 50:
-        d, note = d.nlargest(50, y[0]), " (top 50 shown)"
+        d, note = d.nlargest(50, y), " (top 50 shown)"
     if kind == "line" and len(d) > 500:
         step = -(-len(d) // 500); d, note = d.iloc[::step], " (thinned for display)"
     make = px.line if kind == "line" else px.bar
-    return make(d, x=x, y=y[0], title=f"{label(y[0])} by {label(x).lower()}{note}", color_discrete_sequence=[COLORS["trips"]],
+    return make(d, x=x, y=y, title=f"{label(y)} by {label(x).lower()}{note}", color_discrete_sequence=[COLORS["trips"]],
                 labels={c: label(c) for c in df.columns}, **({"markers": True} if kind == "line" else {}))
