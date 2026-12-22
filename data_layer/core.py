@@ -123,10 +123,12 @@ def zone_geojson():
 # Under 1 minute or 0.1 mile is a meter error, not a ride. Those rows gave
 # "$10,000 per mile" trips that wrecked every per-mile average.
 MIN_MINUTES, MAX_MINUTES, MIN_MILES = 1, 180, 0.1
-CLEAN_WHERE = f"""tpep_pickup_datetime >= TIMESTAMP '2026-10-01' AND tpep_pickup_datetime < TIMESTAMP '2026-11-01'
- AND epoch(tpep_dropoff_datetime - tpep_pickup_datetime)/60.0 >= {MIN_MINUTES}
- AND epoch(tpep_dropoff_datetime - tpep_pickup_datetime)/60.0 <= {MAX_MINUTES}
- AND fare_amount >= 0 AND total_amount >= 0 AND trip_distance >= {MIN_MILES}"""
+CLEAN_STEPS = [
+    ("Outside October", "tpep_pickup_datetime >= TIMESTAMP '2026-10-01' AND tpep_pickup_datetime < TIMESTAMP '2026-11-01'"),
+    ("Bad duration", f"epoch(tpep_dropoff_datetime - tpep_pickup_datetime)/60.0 BETWEEN {MIN_MINUTES} AND {MAX_MINUTES}"),
+    ("Negative money", "fare_amount >= 0 AND total_amount >= 0"),
+    ("Under 0.1 mile", f"trip_distance >= {MIN_MILES}")]
+CLEAN_WHERE = " AND ".join(rule for _, rule in CLEAN_STEPS)
 
 def connect(trip_path=None, zone_path=None):
     """Open DuckDB with raw/zones/cleaned views, then lock external access."""
@@ -165,6 +167,10 @@ def connect(trip_path=None, zone_path=None):
     con.execute("CREATE TABLE raw_profile AS SELECT * FROM (SUMMARIZE raw_trips)")
     con.execute("CREATE TABLE quality_kv (k VARCHAR, v BIGINT)")
     con.executemany("INSERT INTO quality_kv VALUES (?,?)", list(q.items()))
+    # How many rows are left after each cleaning rule, one rule after another.
+    left = con.execute("SELECT count(*), " + ", ".join(f"count(*) FILTER (WHERE {' AND '.join(r for _, r in CLEAN_STEPS[:i+1])})" for i in range(len(CLEAN_STEPS))) + " FROM raw_trips").fetchone()
+    con.execute("CREATE TABLE cleaning_steps (i INTEGER, step VARCHAR, rows_left BIGINT)")
+    con.executemany("INSERT INTO cleaning_steps VALUES (?,?,?)", [(i, s, n) for i, (s, n) in enumerate(zip(["Raw file"] + [s for s, _ in CLEAN_STEPS], left))])
     con.execute("DROP VIEW raw_trips")
     # Generated SQL should not reach files or network. Not a full sandbox, still worth it.
     # No try/except here on purpose: lock fails, app does not start.
@@ -195,6 +201,12 @@ def quality_report(con):
         return {k: int(v) for k, v in con.execute("SELECT k, v FROM quality_kv").fetchall()}
     except Exception:
         return _quality_counts(con)
+
+def cleaning_steps(con):
+    """Rows removed and left after each cleaning rule, in order."""
+    d = con.execute('SELECT step, rows_left AS "left" FROM cleaning_steps ORDER BY i').fetchdf()
+    d["removed"] = (-d["left"].diff()).fillna(0).astype(int)
+    return d
 
 def outlier_check(con):
     """Are the IQR outliers errors or real long trips? One row per rule, plus all trips."""
