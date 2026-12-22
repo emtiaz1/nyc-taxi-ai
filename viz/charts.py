@@ -1,4 +1,4 @@
-"""Six required chart types (Plotly) plus rule-based chart choice for AI answers."""
+"""The six charts sir asked for, plus auto chart picking for AI answers."""
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -7,10 +7,10 @@ pio.templates.default = "plotly_dark"
 
 COLORS = {"trips": "#14B8A6", "fare": "#FACC15", "revenue": "#38BDF8", "duration": "#A78BFA"}
 TEMPLATE = "plotly_dark"
-SCALE = [[0, "#0B1220"], [0.5, "#0F766E"], [1, "#FACC15"]]   # heatmap / map colours
+SCALE = [[0, "#0B1220"], [0.5, "#0F766E"], [1, "#FACC15"]]   # navy -> teal -> yellow
 
 def set_theme(name):
-    """Switch every chart between dark navy and light. Call before building figures."""
+    """Dark/light switch for charts. Call it before drawing anything."""
     global TEMPLATE, SCALE
     if name == "light":
         TEMPLATE = "plotly_white"
@@ -32,11 +32,11 @@ PAY_COLORS = {"Credit card": "#14B8A6", "Cash": "#FACC15", "Other": "#94a3b8", "
               "Dispute": "#dc2626", "Unknown": "#7c3aed", "Voided trip": "#475569"}
 
 def label(col):
-    """Readable name for a column; unknown names are tidied, so AI results also read well."""
+    """Make column names readable, even weird ones from AI results."""
     return LABELS.get(col, str(col).replace("_", " ").capitalize())
 
 def dual_axis_line(df):
-    """1) Trips (bars/line, left) and average fare (line, right) per day."""
+    """Chart 1: trips per day + average fare on the second axis."""
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=df["pickup_date"], y=df["trips"], name="Trips", line=dict(color=COLORS["trips"])))
     fig.add_trace(go.Scatter(x=df["pickup_date"], y=df["avg_fare"], name="Avg fare (USD)",
@@ -47,7 +47,7 @@ def dual_axis_line(df):
     return fig
 
 def zone_map(df, geojson, metric="trips"):
-    """2) Choropleth of all pickup zones. df: zone_id, pickup_zone and the metric."""
+    """Chart 2: pickup zone map. Needs zone_id, pickup_zone, metric."""
     fig = px.choropleth_map(df, geojson=geojson, locations="zone_id", color=metric, hover_name="pickup_zone",
         color_continuous_scale=SCALE, map_style="white-bg", zoom=9, center={"lat": 40.70, "lon": -73.94},
         opacity=0.9, title=f"{label(metric)} by pickup zone", labels={metric: label(metric)})
@@ -55,7 +55,7 @@ def zone_map(df, geojson, metric="trips"):
     return fig
 
 def zone_chart(df, metric="trips"):
-    """Ranked zone bars, shown beside the map (and alone if the zone shapes cannot be downloaded)."""
+    """Top zones as bars, next to the map (or alone if shapes fail to load)."""
     d = df.sort_values(metric).tail(20)
     fig = px.bar(d, x=metric, y="pickup_zone", orientation="h", color_discrete_sequence=[COLORS["trips"]],
                  title=f"{label(metric)}: 20 busiest pickup zones")
@@ -63,7 +63,7 @@ def zone_chart(df, metric="trips"):
     return fig
 
 def heatmap(df):
-    """3) Weekday x hour trip heatmap. df: weekday, pickup_hour, trips."""
+    """Chart 3: weekday x hour heatmap."""
     piv = df.pivot(index="weekday", columns="pickup_hour", values="trips").fillna(0)
     piv.index = [DAYS[int(i)] for i in piv.index]
     fig = px.imshow(piv, labels=dict(x="Hour of day", y="Weekday", color="Trips"),
@@ -71,14 +71,14 @@ def heatmap(df):
     return fig
 
 def box_plot(df, by="pickup_borough"):
-    """4) Fare distribution box plot from a sampled trip-level frame."""
+    """Chart 4: fare box plot, sampled so it stays light."""
     fig = px.box(df, x=by, y="fare_amount", points=False, title=f"Fare by {label(by).lower()}", labels=LABELS,
                  color_discrete_sequence=[COLORS["fare"]])
     fig.update_yaxes(range=[0, 80]); return fig
 
 def sankey(df):
-    """5) Borough-to-borough flow Sankey. df: pickup_borough, dropoff_borough, trips."""
-    # Pickups on the left and drop-offs on the right, so trips inside one borough do not loop back.
+    """Chart 5: borough to borough Sankey."""
+    # Pickups left, drop-offs right. Otherwise same-borough trips loop back ugly.
     d = df.dropna(subset=["pickup_borough", "dropoff_borough"])
     left, right = sorted(d["pickup_borough"].unique()), sorted(d["dropoff_borough"].unique())
     pu, do = {b: i for i, b in enumerate(left)}, {b: len(left) + i for i, b in enumerate(right)}
@@ -93,14 +93,14 @@ def sankey(df):
     return fig
 
 def stacked_bar(df, x="pickup_borough", color="payment_label", y="trips", place="all boroughs"):
-    """6) Stacked bar with drill-down (caller switches x from boroughs to the zones of one borough)."""
+    """Chart 6: stacked bars, boroughs first, zones on drill-down."""
     order = df.groupby(x)[y].sum().sort_values(ascending=False).index.tolist()
     fig = px.bar(df, x=x, y=y, color=color, title=f"Trips by payment type, {place}", barmode="stack", labels=LABELS,
                  category_orders={x: order}, color_discrete_map=PAY_COLORS)
     return fig
 
 def anomaly_scatter(df):
-    """Distance against fare with the flagged trips highlighted. df has a boolean 'flagged' column."""
+    """Distance vs fare, flagged trips in a different colour."""
     d = df.assign(status=df["flagged"].map({True: "Unusual", False: "Typical"})).sort_values("flagged")
     return px.scatter(d, x="trip_distance", y="fare_amount", color="status", hover_data=["pickup_zone", "dropoff_zone", "duration_min"],
         color_discrete_map={"Unusual": COLORS["fare"], "Typical": "#94a3b8"}, title="Unusual trips: distance against fare",
@@ -109,13 +109,13 @@ def anomaly_scatter(df):
 TIME_COLS = ("pickup_date", "pickup_hour", "weekday", "hour", "day", "date", "month")
 
 def _axes(df):
-    """Split columns into (time, category, number). Hour and weekday are time axes, not measures."""
+    """Sort columns into time / category / number. Hour counts as time."""
     time_c = [c for c in df.columns if c.lower() in TIME_COLS or pd.api.types.is_datetime64_any_dtype(df[c])]
     num = [c for c in df.columns if c not in time_c and pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c])]
     return time_c, [c for c in df.columns if c not in time_c and c not in num], num
 
 def choose_chart(df):
-    """Plain rules: time+number=line, category+number=bar, two numbers=scatter, else table."""
+    """Simple rules: time+number = line, category+number = bar, and so on."""
     if df is None or len(df) < 1 or len(df.columns) < 2: return "table"
     time_c, cats, num = _axes(df)
     if len(cats) > 1 or not num: return "table"
@@ -124,7 +124,7 @@ def choose_chart(df):
     return "scatter" if len(num) >= 2 else "table"
 
 def chart_columns(df, kind):
-    """The (x, y) columns auto_chart uses, so exports draw the same chart. None when nothing fits."""
+    """Which x/y auto_chart picked, so exports match. None if nothing fits."""
     time_c, cats, num = _axes(df)
     if kind == "scatter": return (num[0], num[1]) if len(num) >= 2 else None
     x = (time_c + cats + num)[0]
@@ -132,7 +132,7 @@ def chart_columns(df, kind):
     return (x, y[0]) if y else None
 
 def auto_chart(df, kind=None):
-    """Build the chart chosen by choose_chart (or a manual override). None means show the table only."""
+    """Draw the chosen chart. None = just show the table."""
     kind = kind or choose_chart(df)
     if kind == "table" or df is None or len(df) == 0: return None
     time_c, cats, num = _axes(df)
