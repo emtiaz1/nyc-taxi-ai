@@ -1,6 +1,6 @@
-"""One-click PDF and Word report export (dataset, filters, KPIs, narrative, charts).
+"""PDF / Word report export: data, filters, KPIs, story, charts.
 English and Bangla: Bangla uses the bundled Noto Sans Bengali font for PDF;
-Word uses the same font name (falls back to a system Bangla font if absent)."""
+Word uses the same font name, system Bangla font if that is missing."""
 import os
 HEADINGS = {
  "en": {"title": "NYC Taxi AI Analytics Platform", "kpis": "Key numbers", "quality": "Data quality",
@@ -12,7 +12,7 @@ HEADINGS = {
 _FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "fonts")
 
 def _bn_font():
-    """Register bundled Noto Sans Bengali for reportlab; return font name or None."""
+    """Load the bundled Bangla font for reportlab, if it is there."""
     try:
         from reportlab.pdfbase import pdfmetrics
         from reportlab.pdfbase.ttfonts import TTFont
@@ -38,7 +38,7 @@ def _chart_png(daily):
     return buf
 
 def result_chart(df, x, y, kind, fmt="png"):
-    """Draw an AI result with matplotlib (no browser needed), as PNG or SVG bytes."""
+    """AI result chart via matplotlib, PNG or SVG. No browser needed."""
     fig, ax = plt.subplots(figsize=(8, 3.6))
     d = df.head(25)
     if kind == "line": ax.plot(d[x] if len(d) else [], d[y], marker="o", color="#2563eb")
@@ -49,7 +49,7 @@ def result_chart(df, x, y, kind, fmt="png"):
     return buf.getvalue()
 
 def _plain(md):
-    """Markdown answer -> list of (is_bullet, text) lines without # and * marks."""
+    """Strip markdown marks, keep (is_bullet, text) lines."""
     out = []
     for line in str(md).splitlines():
         t = line.strip()
@@ -57,12 +57,12 @@ def _plain(md):
     return out
 
 def _cells(df, rows=15, cols=6):
-    """Header plus the first rows of a result as short strings."""
+    """First few result rows as short strings, for the report table."""
     d = df.iloc[:rows, :cols]
     return [list(map(str, d.columns))] + [[f"{v:,.2f}" if isinstance(v, float) else str(v) for v in r] for r in d.itertuples(index=False)]
 
 def make_pdf(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
-    """Return PDF bytes. ai = {question, sql, answer, caption, provider, df, chart} adds the AI answer."""
+    """Build the PDF. Pass ai={...} to include the AI answer too."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Image
@@ -100,7 +100,7 @@ def make_pdf(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
     doc.build(story); return buf.getvalue()
 
 def make_docx(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
-    """Return Word (.docx) bytes, with the same optional AI answer as the PDF."""
+    """Same as the PDF, but Word."""
     from docx import Document
     from docx.shared import Mm
     H = HEADINGS.get(lang, HEADINGS["en"])
