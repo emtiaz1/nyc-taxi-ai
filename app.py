@@ -62,6 +62,9 @@ section[data-testid="stSidebar"] *{{color:var(--text)}}
 .stTabs [aria-selected="true"]{{color:var(--accent);border-bottom:3px solid var(--yellow)}}
 h1,h2,h3{{color:var(--text)}} .hero{{font-size:1.05rem;color:var(--muted)}}
 .stMarkdown,.stText,p,li,label{{color:var(--text)}}
+/* Sentences are justified. Tables, buttons, tabs and card names are not. */
+.stApp [data-testid="stMarkdownContainer"] :is(p,li),[data-testid="stCaptionContainer"] p{{text-align:justify}}
+:is(button,label,summary,table,[data-testid="stMetric"],[role="tab"],[data-testid="stTooltipContent"]) :is(p,li){{text-align:inherit!important}}
 div[data-baseweb="select"]>div,div[data-baseweb="input"]>div{{background:var(--card);color:var(--text)}}
 .sec-head{{display:flex;align-items:center;gap:.65rem;margin:1.1rem 0 .45rem}}
 .sec-badge{{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;flex:0 0 38px;
