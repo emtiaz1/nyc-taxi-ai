@@ -1,0 +1,106 @@
+{
+ "accuracy": 1.0,
+ "n": 10,
+ "results": [
+  {
+   "id": 1,
+   "type": "simple",
+   "question": "How many trips were there in total?",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 4.32,
+   "sql": "SELECT COUNT(*) AS trips, SUM(total_amount) AS revenue FROM trips LIMIT 1000"
+  },
+  {
+   "id": 2,
+   "type": "simple",
+   "question": "What was the total revenue by borough?",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.47,
+   "sql": "SELECT pickup_borough, SUM(total_amount) AS revenue, COUNT(*) AS trips FROM trips GROUP BY pickup_borough ORDER BY revenue DESC LIMIT 1000"
+  },
+  {
+   "id": 3,
+   "type": "simple",
+   "question": "Which borough has the longest trips on average?",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.32,
+   "sql": "SELECT pickup_borough, AVG(duration_min) AS avg_duration_min, COUNT(*) AS trips FROM trips GROUP BY pickup_borough ORDER BY avg_duration_min DESC LIMIT 1000"
+  },
+  {
+   "id": 4,
+   "type": "filtered",
+   "question": "What is the average tip rate by borough for card payments?",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.59,
+   "sql": "SELECT pickup_borough, AVG(tip_amount / NULLIF(fare_amount, 0)) AS tip_rate, AVG(tip_amount) AS avg_tip, COUNT(*) AS trips FROM trips WHERE payment_label = 'Credit card' GROUP BY pickup_borough ORDER BY tip_rate DESC LIMIT 1000"
+  },
+  {
+   "id": 5,
+   "type": "filtered",
+   "question": "How many trips happened in rush hour by hour?",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.1,
+   "sql": "SELECT pickup_hour, COUNT(*) AS trips FROM trips WHERE weekday < 5 AND pickup_hour IN (7, 8, 16, 17, 18) GROUP BY pickup_hour ORDER BY pickup_hour LIMIT 1000"
+  },
+  {
+   "id": 6,
+   "type": "filtered",
+   "question": "Compare weekday and weekend trips",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.18,
+   "sql": "SELECT is_weekend, COUNT(*) AS trips, AVG(total_amount) AS avg_total, AVG(duration_min) AS avg_duration_min FROM trips GROUP BY is_weekend ORDER BY is_weekend LIMIT 1000"
+  },
+  {
+   "id": 7,
+   "type": "time/ranking",
+   "question": "Show daily revenue",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.19,
+   "sql": "SELECT pickup_date, SUM(total_amount) AS revenue, COUNT(*) AS trips FROM trips GROUP BY pickup_date ORDER BY pickup_date LIMIT 1000"
+  },
+  {
+   "id": 8,
+   "type": "time/ranking",
+   "question": "What are the top pickup zones?",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.61,
+   "sql": "SELECT pickup_zone, COUNT(*) AS trips, AVG(total_amount) AS avg_total FROM trips GROUP BY pickup_zone ORDER BY trips DESC LIMIT 15"
+  },
+  {
+   "id": 9,
+   "type": "follow-up",
+   "question": "Show that by hour",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.13,
+   "sql": "SELECT pickup_hour, COUNT(*) AS trips, AVG(duration_min) AS avg_duration_min FROM trips GROUP BY pickup_hour ORDER BY pickup_hour LIMIT 1000"
+  },
+  {
+   "id": 10,
+   "type": "unanswerable",
+   "question": "What was the weather during the trips?",
+   "correct": true,
+   "provider": "rule-based fallback (no LLM key)",
+   "retries": 0,
+   "seconds": 0.06,
+   "sql": null
+  }
+ ]
+}
