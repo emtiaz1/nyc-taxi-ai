@@ -1,11 +1,15 @@
 {
  "raw": 4366094,
  "outside_oct": 35,
- "bad_duration": 54720,
+ "bad_duration": 93502,
  "negative_money": 16449,
- "bad_distance": 153865,
+ "bad_distance": 187060,
  "missing_passengers": 1324730,
- "clean": 4144286,
- "removed": 221808,
+ "clean": 4109626,
+ "removed": 256468,
+ "duplicate_rows": 0,
+ "iqr_outliers_fare_amount": 241969,
+ "iqr_outliers_trip_distance": 389051,
+ "iqr_outliers_duration_min": 174169,
  "is_sample": false
 }

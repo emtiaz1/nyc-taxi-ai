@@ -62,7 +62,22 @@ flowchart TD
 
 ## Data cleaning
 
-A trip is kept when it starts in October 2026, lasts 1 to 180 minutes, covers at least 0.1 mile, and has no negative fare or total. Shorter "trips" are meter errors: they produced costs like $10,000 per mile. Duplicates and IQR outliers are counted and shown, not removed. A missing passenger count is filled with 1.
+A trip is kept when it starts in October 2026, lasts 1 to 180 minutes, covers at least 0.1 mile, and has no negative fare or total. Shorter "trips" are meter errors: they produced costs like $10,000 per mile. A missing passenger count is filled with 1.
+
+### Why duplicates and outliers stay
+
+There are no exact duplicate rows in the raw file, so there is nothing to remove.
+
+The IQR rule flags 4% to 9% of the trips. This is what they look like in the real data:
+
+| Group | Trips | Airport trips | Speed 1 to 70 mph | Median miles | Share of revenue |
+|---|---|---|---|---|---|
+| All trips | 4,109,626 | 8.1% | 99.9% | 2.08 | 100% |
+| Fare outliers | 241,969 | 70.1% | 99.8% | 16.72 | 17.5% |
+| Distance outliers | 389,051 | 63.7% | 99.7% | 13.03 | 23.8% |
+| Duration outliers | 174,169 | 66.6% | 99.7% | 15.63 | 11.9% |
+
+Most of them are airport trips, and nearly all have a normal speed. They look like real long trips, not meter errors. Removing the distance outliers would hide almost a quarter of the revenue. The groups overlap. The app works out the same table under the Data quality card on the Overview tab.
 
 ## Why generated SQL is safe to run
 
@@ -82,6 +97,23 @@ python benchmark/run.py
 The second command needs an LLM key and internet. It asks 10 questions (simple, filtered, time, ranking, follow-up, unanswerable and Bangla) and tests 10 informal phrasings. That is about 30 LLM requests. `benchmark/questions.json` holds 15 questions for a longer run.
 
 The same benchmark runs online: open the app with `?eval=1` and use the Evaluation box in the AI Assistant tab. It also measures model errors, query speed and storage, without using the LLM. A benchmark counts as an LLM result only when `llm_benchmark` is `true` in `benchmark/results/results.json`.
+
+### Results
+
+Run on the live app with the real October 2026 data. Model: `qwen/qwen3.8-27b` on Groq, which is the second backup. Every answer came from the model.
+
+| Test | Result |
+|---|---|
+| Benchmark questions, answer matches a checked SQL query | 10 of 10 |
+| Informal phrasings, right columns used | 7 of 10 |
+| Typical time per question | about 1 second |
+| Trip time, neural network (average error) | 5.07 min, R2 0.64 |
+| Trip time, simple median baseline (average error) | 5.72 min, R2 0.53 |
+| Planted odd trips found in the top 1% | 100 of 100 |
+
+In the three missed phrasings the model gave no SQL at all: tips at night, slowest traffic, and where JFK passengers go. Ten questions are a small test, so 10 of 10 does not mean the model is always right. Correct means the numbers match. How complete the written answers are is rated by the team.
+
+The full answers and SQL are in `benchmark/results/`.
 
 ## Limits
 

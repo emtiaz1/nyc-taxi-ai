@@ -5,11 +5,11 @@
    "column": "pickup_time",
    "type": "TIMESTAMP",
    "nulls": 0,
-   "approx_unique": 1853422,
+   "approx_unique": 1844869,
    "samples": [
-    "2026-10-03 10:35:26",
-    "2026-10-03 10:44:37",
-    "2026-10-03 10:33:06"
+    "2026-10-28 20:35:07",
+    "2026-10-28 20:17:04",
+    "2026-10-28 20:14:34"
    ],
    "description": "Trip start timestamp"
   },
@@ -17,11 +17,11 @@
    "column": "dropoff_time",
    "type": "TIMESTAMP",
    "nulls": 0,
-   "approx_unique": 1794681,
+   "approx_unique": 1791568,
    "samples": [
-    "2026-10-03 11:03:26",
-    "2026-10-03 11:05:54",
-    "2026-10-03 11:06:57"
+    "2026-10-27 17:33:28",
+    "2026-10-27 17:56:38",
+    "2026-10-27 17:25:28"
    ],
    "description": ""
   },
@@ -31,9 +31,9 @@
    "nulls": 0,
    "approx_unique": 31,
    "samples": [
-    "2026-10-06",
-    "2026-10-07",
-    "2026-10-08"
+    "2026-10-27",
+    "2026-10-28",
+    "2026-10-30"
    ],
    "description": ""
   },
@@ -43,9 +43,9 @@
    "nulls": 0,
    "approx_unique": 24,
    "samples": [
-    "10",
-    "11",
-    "12"
+    "17",
+    "16",
+    "18"
    ],
    "description": "Hour of day 0-23"
   },
@@ -57,7 +57,7 @@
    "samples": [
     "1",
     "2",
-    "3"
+    "4"
    ],
    "description": "0=Monday ... 6=Sunday"
   },
@@ -67,8 +67,8 @@
    "nulls": 0,
    "approx_unique": 2,
    "samples": [
-    "True",
-    "False"
+    "False",
+    "True"
    ],
    "description": ""
   },
@@ -79,8 +79,8 @@
    "approx_unique": 9,
    "samples": [
     "1",
-    "3",
-    "2"
+    "2",
+    "4"
    ],
    "description": "Number of passengers"
   },
@@ -88,11 +88,11 @@
    "column": "trip_distance",
    "type": "DOUBLE",
    "nulls": 0,
-   "approx_unique": 5167,
+   "approx_unique": 5159,
    "samples": [
-    "5.44",
-    "7.9",
-    "11.37"
+    "3.37",
+    "0.43",
+    "2.0"
    ],
    "description": "Meter distance in miles (known only after trip)"
   },
@@ -100,11 +100,11 @@
    "column": "duration_min",
    "type": "DOUBLE",
    "nulls": 0,
-   "approx_unique": 7690,
+   "approx_unique": 7608,
    "samples": [
-    "28.0",
-    "21.283333333333335",
-    "33.85"
+    "24.116666666666667",
+    "5.166666666666667",
+    "15.166666666666666"
    ],
    "description": "Trip duration in minutes"
   },
@@ -114,9 +114,9 @@
    "nulls": 0,
    "approx_unique": 259,
    "samples": [
-    "230",
-    "244",
-    "231"
+    "170",
+    "114",
+    "236"
    ],
    "description": ""
   },
@@ -126,9 +126,9 @@
    "nulls": 0,
    "approx_unique": 259,
    "samples": [
-    "261",
-    "162",
-    "138"
+    "146",
+    "79",
+    "74"
    ],
    "description": ""
   },
@@ -138,9 +138,9 @@
    "nulls": 0,
    "approx_unique": 254,
    "samples": [
-    "Times Sq/Theatre District",
-    "Washington Heights South",
-    "TriBeCa/Civic Center"
+    "Murray Hill",
+    "Clinton East",
+    "Union Sq"
    ],
    "description": "Pickup taxi zone name"
   },
@@ -162,9 +162,9 @@
    "nulls": 0,
    "approx_unique": 254,
    "samples": [
-    "World Trade Center",
-    "Midtown East",
-    "LaGuardia Airport"
+    "East Chelsea",
+    "Lincoln Square East",
+    "Upper West Side North"
    ],
    "description": "Drop-off taxi zone name"
   },
@@ -175,8 +175,8 @@
    "approx_unique": 8,
    "samples": [
     "Manhattan",
-    "Queens",
-    "Brooklyn"
+    "Brooklyn",
+    "Queens"
    ],
    "description": ""
   },
@@ -186,9 +186,9 @@
    "nulls": 0,
    "approx_unique": 5,
    "samples": [
-    "0",
     "1",
-    "2"
+    "2",
+    "3"
    ],
    "description": ""
   },
@@ -198,9 +198,9 @@
    "nulls": 0,
    "approx_unique": 5,
    "samples": [
-    "Other",
     "Credit card",
-    "Cash"
+    "Cash",
+    "Dispute"
    ],
    "description": "Payment method in words"
   },
@@ -210,9 +210,9 @@
    "nulls": 0,
    "approx_unique": 7,
    "samples": [
-    "Other",
     "Standard",
-    "JFK"
+    "JFK",
+    "Other"
    ],
    "description": ""
   },
@@ -220,11 +220,11 @@
    "column": "fare_amount",
    "type": "DOUBLE",
    "nulls": 0,
-   "approx_unique": 11900,
+   "approx_unique": 11808,
    "samples": [
-    "36.16",
-    "31.17",
-    "57.2"
+    "23.3",
+    "6.5",
+    "14.2"
    ],
    "description": "Meter fare in USD"
   },
@@ -232,11 +232,11 @@
    "column": "tip_amount",
    "type": "DOUBLE",
    "nulls": 0,
-   "approx_unique": 4501,
+   "approx_unique": 4489,
    "samples": [
     "0.0",
-    "7.57",
-    "4.36"
+    "2.75",
+    "4.15"
    ],
    "description": "Card tip only; cash tips are not recorded"
   },
@@ -244,11 +244,11 @@
    "column": "tolls_amount",
    "type": "DOUBLE",
    "nulls": 0,
-   "approx_unique": 1084,
+   "approx_unique": 1070,
    "samples": [
     "0.0",
     "7.46",
-    "29.58"
+    "14.79"
    ],
    "description": ""
   },
@@ -256,11 +256,11 @@
    "column": "total_amount",
    "type": "DOUBLE",
    "nulls": 0,
-   "approx_unique": 18667,
+   "approx_unique": 18656,
    "samples": [
-    "49.09",
-    "35.92",
-    "61.95"
+    "30.55",
+    "16.5",
+    "24.85"
    ],
    "description": "Total charged to passenger in USD (revenue)"
   },
@@ -268,11 +268,11 @@
    "column": "speed_mph",
    "type": "DOUBLE",
    "nulls": 0,
-   "approx_unique": 974008,
+   "approx_unique": 970804,
    "samples": [
-    "3.0560271646859083",
-    "5.999999999999999",
-    "9.773064687168612"
+    "8.384243261921217",
+    "4.993548387096774",
+    "7.912087912087912"
    ],
    "description": "Average speed"
   },
@@ -280,24 +280,27 @@
    "column": "fare_per_mile",
    "type": "DOUBLE",
    "nulls": 0,
-   "approx_unique": 1044825,
+   "approx_unique": 1037130,
    "samples": [
-    "9.023897058823529",
-    "4.546835443037975",
-    "5.448548812664908"
+    "9.065281899109792",
+    "38.372093023255815",
+    "12.425"
    ],
-   "description": "Total amount per mile"
+   "description": "Total amount per mile of ONE trip; for a group use sum(total_amount)/sum(trip_distance)"
   }
  ],
  "synonyms": {
   "revenue/income/money made": "total_amount",
   "ride time/how long": "duration_min",
   "area/neighborhood": "pickup_zone",
+  "cost per mile/expensive per mile": "sum(total_amount)/sum(trip_distance)",
   "rush hour": "weekday<5 AND pickup_hour IN (7,8,16,17,18)",
   "generous passengers": "tip_amount/fare_amount with payment_label='Credit card'"
  },
  "rules": [
   "tip_amount covers card tips only: filter payment_label='Credit card' for tip analysis",
+  "cost or fare per mile of a group is sum(total_amount)/sum(trip_distance), never avg(fare_per_mile)",
+  "October 2026 has five Thursdays, Fridays and Saturdays but four of each other weekday: compare weekdays with trips per day, count(*)/count(DISTINCT pickup_date)",
   "October 2026 yellow taxi trips, already cleaned",
   "zone IDs joined to zone names; there are no GPS coordinates"
  ]
