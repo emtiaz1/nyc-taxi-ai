@@ -71,7 +71,10 @@ def heatmap(df):
     return fig
 
 def box_plot(df, by="pickup_borough"):
-    """Chart 4: fare box plot, sampled so it stays light."""
+    """Chart 4: fare box plot. Display sample only (8k rows is plenty for a
+    box); the KPI numbers above it still come from every filtered trip."""
+    from features import chart_sample
+    df = chart_sample(df, 8000)
     fig = px.box(df, x=by, y="fare_amount", points=False, title=f"Fare by {label(by).lower()}", labels=LABELS,
                  color_discrete_sequence=[COLORS["fare"]])
     fig.update_yaxes(range=[0, 80]); return fig
@@ -100,7 +103,11 @@ def stacked_bar(df, x="pickup_borough", color="payment_label", y="trips", place=
     return fig
 
 def anomaly_scatter(df):
-    """Distance vs fare, flagged trips in a different colour."""
+    """Distance vs fare. Every flagged trip is drawn; typical trips are
+    sampled for display so the flagged ones are not buried."""
+    from features import chart_sample
+    if "flagged" in df:
+        df = pd.concat([df[df["flagged"]], chart_sample(df[~df["flagged"]], 3000)])
     d = df.assign(status=df["flagged"].map({True: "Unusual", False: "Typical"})).sort_values("flagged")
     return px.scatter(d, x="trip_distance", y="fare_amount", color="status", hover_data=["pickup_zone", "dropoff_zone", "duration_min"],
         color_discrete_map={"Unusual": COLORS["fare"], "Typical": "#94a3b8"}, title="Unusual trips: distance against fare",
@@ -137,13 +144,25 @@ def auto_chart(df, kind=None):
     if kind == "table" or df is None or len(df) == 0: return None
     time_c, cats, num = _axes(df)
     if kind == "scatter" and len(num) >= 2:
-        return px.scatter(df, x=num[0], y=num[1], hover_name=cats[0] if cats else None, title=f"{label(num[1])} vs {label(num[0]).lower()}",
+        # Points are sampled for display; the table/CSV below keep all rows.
+        from features import chart_sample
+        sampled = len(df) > 2000
+        df = chart_sample(df, 2000)
+        return px.scatter(df, x=num[0], y=num[1], hover_name=cats[0] if cats else None,
+                          title=f"{label(num[1])} vs {label(num[0]).lower()}" + (" (sampled for display)" if sampled else ""),
                           color_discrete_sequence=[COLORS["trips"]], labels={c: label(c) for c in df.columns})
     x = (time_c + cats + num)[0]
     y = [c for c in num if c != x]
     if kind not in ("line", "bar") or not y: return None
     d = df.assign(**{x: df[x].astype(str)}) if x in cats else df
     if kind == "line": d = d.sort_values(x)
+    # Aggregates are already small. Only trim silly cases: >50 bars keep the
+    # top 50, >500 line points get thinned evenly. Full result stays in table.
+    note = ""
+    if kind == "bar" and len(d) > 50:
+        d, note = d.nlargest(50, y[0]), " (top 50 shown)"
+    if kind == "line" and len(d) > 500:
+        step = -(-len(d) // 500); d, note = d.iloc[::step], " (thinned for display)"
     make = px.line if kind == "line" else px.bar
-    return make(d, x=x, y=y[0], title=f"{label(y[0])} by {label(x).lower()}", color_discrete_sequence=[COLORS["trips"]],
+    return make(d, x=x, y=y[0], title=f"{label(y[0])} by {label(x).lower()}{note}", color_discrete_sequence=[COLORS["trips"]],
                 labels={c: label(c) for c in df.columns}, **({"markers": True} if kind == "line" else {}))
