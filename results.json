@@ -1,0 +1,170 @@
+{
+ "is_sample": false,
+ "quality": {
+  "raw": 4366094,
+  "outside_oct": 35,
+  "bad_duration": 54720,
+  "negative_money": 16449,
+  "bad_distance": 153865,
+  "missing_passengers": 1324730,
+  "clean": 4144286,
+  "removed": 221808
+ },
+ "query_seconds": {
+  "median": 0.018,
+  "p95": 0.07515,
+  "runs": 20
+ },
+ "prediction": {
+  "metrics": {
+   "Median (zone pair + hour)": {
+    "MAE_min": 5.716,
+    "RMSE_min": 8.577,
+    "R2": 0.5324
+   },
+   "Linear regression": {
+    "MAE_min": 7.65,
+    "RMSE_min": 12.255,
+    "R2": 0.0454
+   },
+   "Decision tree": {
+    "MAE_min": 5.199,
+    "RMSE_min": 7.729,
+    "R2": 0.6203
+   },
+   "MLP (128, 64)": {
+    "MAE_min": 5.09,
+    "RMSE_min": 7.575,
+    "R2": 0.6352
+   }
+  },
+  "importance": {
+   "pair_median_distance": 1.4267,
+   "hour_cos": 0.415,
+   "hour_sin": 0.2129,
+   "pu_target": 0.139,
+   "pickup_hour": 0.1215,
+   "do_target": 0.111,
+   "is_weekend": 0.0494,
+   "weekday": 0.0337,
+   "do_zone_id": 0.0176,
+   "pu_zone_id": 0.0166,
+   "passenger_count": 0.0044
+  },
+  "n_train": 150000,
+  "n_test": 60000,
+  "split": "train Oct 1-20, test Oct 26-31 (time split, one seed)"
+ },
+ "anomaly": {
+  "injected": 100,
+  "detected_in_top_1pct": 50,
+  "detection_rate": 0.5,
+  "fit_rows": 80000
+ },
+ "benchmark": {
+  "accuracy": 1.0,
+  "n": 10,
+  "results": [
+   {
+    "id": 1,
+    "type": "simple",
+    "question": "How many trips were there in total?",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 4.32,
+    "sql": "SELECT COUNT(*) AS trips, SUM(total_amount) AS revenue FROM trips LIMIT 1000"
+   },
+   {
+    "id": 2,
+    "type": "simple",
+    "question": "What was the total revenue by borough?",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.47,
+    "sql": "SELECT pickup_borough, SUM(total_amount) AS revenue, COUNT(*) AS trips FROM trips GROUP BY pickup_borough ORDER BY revenue DESC LIMIT 1000"
+   },
+   {
+    "id": 3,
+    "type": "simple",
+    "question": "Which borough has the longest trips on average?",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.32,
+    "sql": "SELECT pickup_borough, AVG(duration_min) AS avg_duration_min, COUNT(*) AS trips FROM trips GROUP BY pickup_borough ORDER BY avg_duration_min DESC LIMIT 1000"
+   },
+   {
+    "id": 4,
+    "type": "filtered",
+    "question": "What is the average tip rate by borough for card payments?",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.59,
+    "sql": "SELECT pickup_borough, AVG(tip_amount / NULLIF(fare_amount, 0)) AS tip_rate, AVG(tip_amount) AS avg_tip, COUNT(*) AS trips FROM trips WHERE payment_label = 'Credit card' GROUP BY pickup_borough ORDER BY tip_rate DESC LIMIT 1000"
+   },
+   {
+    "id": 5,
+    "type": "filtered",
+    "question": "How many trips happened in rush hour by hour?",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.1,
+    "sql": "SELECT pickup_hour, COUNT(*) AS trips FROM trips WHERE weekday < 5 AND pickup_hour IN (7, 8, 16, 17, 18) GROUP BY pickup_hour ORDER BY pickup_hour LIMIT 1000"
+   },
+   {
+    "id": 6,
+    "type": "filtered",
+    "question": "Compare weekday and weekend trips",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.18,
+    "sql": "SELECT is_weekend, COUNT(*) AS trips, AVG(total_amount) AS avg_total, AVG(duration_min) AS avg_duration_min FROM trips GROUP BY is_weekend ORDER BY is_weekend LIMIT 1000"
+   },
+   {
+    "id": 7,
+    "type": "time/ranking",
+    "question": "Show daily revenue",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.19,
+    "sql": "SELECT pickup_date, SUM(total_amount) AS revenue, COUNT(*) AS trips FROM trips GROUP BY pickup_date ORDER BY pickup_date LIMIT 1000"
+   },
+   {
+    "id": 8,
+    "type": "time/ranking",
+    "question": "What are the top pickup zones?",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.61,
+    "sql": "SELECT pickup_zone, COUNT(*) AS trips, AVG(total_amount) AS avg_total FROM trips GROUP BY pickup_zone ORDER BY trips DESC LIMIT 15"
+   },
+   {
+    "id": 9,
+    "type": "follow-up",
+    "question": "Show that by hour",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.13,
+    "sql": "SELECT pickup_hour, COUNT(*) AS trips, AVG(duration_min) AS avg_duration_min FROM trips GROUP BY pickup_hour ORDER BY pickup_hour LIMIT 1000"
+   },
+   {
+    "id": 10,
+    "type": "unanswerable",
+    "question": "What was the weather during the trips?",
+    "correct": true,
+    "provider": "rule-based fallback (no LLM key)",
+    "retries": 0,
+    "seconds": 0.06,
+    "sql": null
+   }
+  ]
+ }
+}

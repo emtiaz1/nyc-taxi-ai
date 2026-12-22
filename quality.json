@@ -1,0 +1,11 @@
+{
+ "raw": 4366094,
+ "outside_oct": 35,
+ "bad_duration": 54720,
+ "negative_money": 16449,
+ "bad_distance": 153865,
+ "missing_passengers": 1324730,
+ "clean": 4144286,
+ "removed": 221808,
+ "is_sample": false
+}

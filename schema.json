@@ -1,0 +1,304 @@
+{
+ "table": "trips",
+ "columns": [
+  {
+   "column": "pickup_time",
+   "type": "TIMESTAMP",
+   "nulls": 0,
+   "approx_unique": 1853422,
+   "samples": [
+    "2026-10-03 10:35:26",
+    "2026-10-03 10:44:37",
+    "2026-10-03 10:33:06"
+   ],
+   "description": "Trip start timestamp"
+  },
+  {
+   "column": "dropoff_time",
+   "type": "TIMESTAMP",
+   "nulls": 0,
+   "approx_unique": 1794681,
+   "samples": [
+    "2026-10-03 11:03:26",
+    "2026-10-03 11:05:54",
+    "2026-10-03 11:06:57"
+   ],
+   "description": ""
+  },
+  {
+   "column": "pickup_date",
+   "type": "DATE",
+   "nulls": 0,
+   "approx_unique": 31,
+   "samples": [
+    "2026-10-06",
+    "2026-10-07",
+    "2026-10-08"
+   ],
+   "description": ""
+  },
+  {
+   "column": "pickup_hour",
+   "type": "BIGINT",
+   "nulls": 0,
+   "approx_unique": 24,
+   "samples": [
+    "10",
+    "11",
+    "12"
+   ],
+   "description": "Hour of day 0-23"
+  },
+  {
+   "column": "weekday",
+   "type": "BIGINT",
+   "nulls": 0,
+   "approx_unique": 7,
+   "samples": [
+    "1",
+    "2",
+    "3"
+   ],
+   "description": "0=Monday ... 6=Sunday"
+  },
+  {
+   "column": "is_weekend",
+   "type": "BOOLEAN",
+   "nulls": 0,
+   "approx_unique": 2,
+   "samples": [
+    "True",
+    "False"
+   ],
+   "description": ""
+  },
+  {
+   "column": "passenger_count",
+   "type": "BIGINT",
+   "nulls": 0,
+   "approx_unique": 9,
+   "samples": [
+    "1",
+    "3",
+    "2"
+   ],
+   "description": "Number of passengers"
+  },
+  {
+   "column": "trip_distance",
+   "type": "DOUBLE",
+   "nulls": 0,
+   "approx_unique": 5167,
+   "samples": [
+    "5.44",
+    "7.9",
+    "11.37"
+   ],
+   "description": "Meter distance in miles (known only after trip)"
+  },
+  {
+   "column": "duration_min",
+   "type": "DOUBLE",
+   "nulls": 0,
+   "approx_unique": 7690,
+   "samples": [
+    "28.0",
+    "21.283333333333335",
+    "33.85"
+   ],
+   "description": "Trip duration in minutes"
+  },
+  {
+   "column": "pu_zone_id",
+   "type": "INTEGER",
+   "nulls": 0,
+   "approx_unique": 259,
+   "samples": [
+    "230",
+    "244",
+    "231"
+   ],
+   "description": ""
+  },
+  {
+   "column": "do_zone_id",
+   "type": "INTEGER",
+   "nulls": 0,
+   "approx_unique": 259,
+   "samples": [
+    "261",
+    "162",
+    "138"
+   ],
+   "description": ""
+  },
+  {
+   "column": "pickup_zone",
+   "type": "VARCHAR",
+   "nulls": 0,
+   "approx_unique": 254,
+   "samples": [
+    "Times Sq/Theatre District",
+    "Washington Heights South",
+    "TriBeCa/Civic Center"
+   ],
+   "description": "Pickup taxi zone name"
+  },
+  {
+   "column": "pickup_borough",
+   "type": "VARCHAR",
+   "nulls": 0,
+   "approx_unique": 8,
+   "samples": [
+    "Manhattan",
+    "Queens",
+    "Brooklyn"
+   ],
+   "description": "Pickup borough"
+  },
+  {
+   "column": "dropoff_zone",
+   "type": "VARCHAR",
+   "nulls": 0,
+   "approx_unique": 254,
+   "samples": [
+    "World Trade Center",
+    "Midtown East",
+    "LaGuardia Airport"
+   ],
+   "description": "Drop-off taxi zone name"
+  },
+  {
+   "column": "dropoff_borough",
+   "type": "VARCHAR",
+   "nulls": 0,
+   "approx_unique": 8,
+   "samples": [
+    "Manhattan",
+    "Queens",
+    "Brooklyn"
+   ],
+   "description": ""
+  },
+  {
+   "column": "payment_type",
+   "type": "BIGINT",
+   "nulls": 0,
+   "approx_unique": 5,
+   "samples": [
+    "0",
+    "1",
+    "2"
+   ],
+   "description": ""
+  },
+  {
+   "column": "payment_label",
+   "type": "VARCHAR",
+   "nulls": 0,
+   "approx_unique": 5,
+   "samples": [
+    "Other",
+    "Credit card",
+    "Cash"
+   ],
+   "description": "Payment method in words"
+  },
+  {
+   "column": "rate_label",
+   "type": "VARCHAR",
+   "nulls": 0,
+   "approx_unique": 7,
+   "samples": [
+    "Other",
+    "Standard",
+    "JFK"
+   ],
+   "description": ""
+  },
+  {
+   "column": "fare_amount",
+   "type": "DOUBLE",
+   "nulls": 0,
+   "approx_unique": 11900,
+   "samples": [
+    "36.16",
+    "31.17",
+    "57.2"
+   ],
+   "description": "Meter fare in USD"
+  },
+  {
+   "column": "tip_amount",
+   "type": "DOUBLE",
+   "nulls": 0,
+   "approx_unique": 4501,
+   "samples": [
+    "0.0",
+    "7.57",
+    "4.36"
+   ],
+   "description": "Card tip only; cash tips are not recorded"
+  },
+  {
+   "column": "tolls_amount",
+   "type": "DOUBLE",
+   "nulls": 0,
+   "approx_unique": 1084,
+   "samples": [
+    "0.0",
+    "7.46",
+    "29.58"
+   ],
+   "description": ""
+  },
+  {
+   "column": "total_amount",
+   "type": "DOUBLE",
+   "nulls": 0,
+   "approx_unique": 18667,
+   "samples": [
+    "49.09",
+    "35.92",
+    "61.95"
+   ],
+   "description": "Total charged to passenger in USD (revenue)"
+  },
+  {
+   "column": "speed_mph",
+   "type": "DOUBLE",
+   "nulls": 0,
+   "approx_unique": 974008,
+   "samples": [
+    "3.0560271646859083",
+    "5.999999999999999",
+    "9.773064687168612"
+   ],
+   "description": "Average speed"
+  },
+  {
+   "column": "fare_per_mile",
+   "type": "DOUBLE",
+   "nulls": 0,
+   "approx_unique": 1044825,
+   "samples": [
+    "9.023897058823529",
+    "4.546835443037975",
+    "5.448548812664908"
+   ],
+   "description": "Total amount per mile"
+  }
+ ],
+ "synonyms": {
+  "revenue/income/money made": "total_amount",
+  "ride time/how long": "duration_min",
+  "area/neighborhood": "pickup_zone",
+  "rush hour": "weekday<5 AND pickup_hour IN (7,8,16,17,18)",
+  "generous passengers": "tip_amount/fare_amount with payment_label='Credit card'"
+ },
+ "rules": [
+  "tip_amount covers card tips only: filter payment_label='Credit card' for tip analysis",
+  "October 2026 yellow taxi trips, already cleaned",
+  "zone IDs joined to zone names; there are no GPS coordinates"
+ ]
+}
