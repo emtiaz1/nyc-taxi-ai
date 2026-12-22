@@ -4,7 +4,7 @@ Ask questions about 4 million New York yellow taxi trips (October 2026) in Engli
 
 - **Live app:** https://nyc-taxi-ai.streamlit.app/
 - **Course:** CSE638 Deep Learning, Daffodil International University (Teacher: Sadat Hasan)
-- **Team:** Montakir Emtiaz Ahmed (262-25-017), Pulak Debnath (262-25-009)
+- **Team:** Montakir Emtiaz Ahmed (262-25-017), Pulak Debnath (262-25-009), Golam Azam Chowdhury Taj (251-25-002)
 
 ## Run it
 
@@ -56,6 +56,7 @@ flowchart TD
 | `llm/` | Prompt, LLM calls, SQL guard, memory |
 | `viz/`, `reports/` | Charts; PDF, Word and Excel export |
 | `ml/` | Trip-time models and Isolation Forest |
+| `eda.py` | Findings, cleaning steps, distributions and correlation on the Explore tab |
 | `features.py` | Fare estimate, peak hour, A/B compare, what-if, answer cache |
 | `benchmark/`, `scripts/` | LLM benchmark and all experiments |
 | `tests/` | Automated tests |

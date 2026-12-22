@@ -1,6 +1,6 @@
 """NYC Taxi AI Analytics Platform — CSE638 Deep Learning capstone (Streamlit entry point).
 
-Team: Montakir Emtiaz Ahmed (262-25-017), Pulak Debnath (262-25-009)
+Team: Montakir Emtiaz Ahmed (262-25-017), Pulak Debnath (262-25-009), Golam Azam Chowdhury Taj (251-25-002)
 Teacher: Sadat Hasan, Dept. of CSE, Daffodil International University.
 Run: streamlit run app.py
 """
@@ -10,9 +10,10 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, outlier_check, zone_geojson
+from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, outlier_check, cleaning_steps, zone_geojson
 from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS, PROVIDERS, model_name
-from viz.charts import (dual_axis_line, zone_map, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
+import eda
+from viz.charts import (dual_axis_line, zone_map, zone_map_dark, MAP_VIEWS, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
                         stacked_bar, choose_chart, chart_columns, chart_frame, day_names, auto_chart, label, set_theme)
 from reports.export import make_pdf, make_docx, make_xlsx, make_eval_pdf, result_chart, _chart_png
 from features import (fare_estimate, fare_line_sql, per_day, short_number, peak_cell, charts_zip, ab_compare, whatif_simulator,
@@ -118,8 +119,9 @@ button:disabled{opacity:.55}
 </style>""", unsafe_allow_html=True)
 try: st.logo(os.path.join(ROOT0, "assets", "logo.svg"))
 except Exception: pass
+TEAM = "Montakir Emtiaz Ahmed 262-25-017, Pulak Debnath 262-25-009, Golam Azam Chowdhury Taj 251-25-002"
 META = ("Course: Deep Learning (CSE638) | Teacher: Sadat Hasan, Adj. Faculty, CSE, "
-        "Daffodil International University | Montakir Emtiaz Ahmed 262-25-017, Pulak Debnath 262-25-009")
+        "Daffodil International University | " + TEAM)
 
 # Copy secrets to the environment once, so the background LLM thread can read them.
 try:
@@ -131,12 +133,12 @@ except Exception:
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SVG = {"toImageButtonOptions": {"format": "svg"}}   # camera icon on every chart saves SVG
 
-def show(fig, **config):
+def show(fig, key=None, **config):
     """Draw a chart with the shared settings and the active light/dark template."""
     fig.update_layout(template=PLOTLY_TEMPLATE, paper_bgcolor="rgba(0,0,0,0)",
                       plot_bgcolor="rgba(0,0,0,0)", font_color=C["text"])
     # Streamlit's chart theme always uses the dark text color, so the light theme skips it.
-    st.plotly_chart(fig, width="stretch", config={**SVG, **config}, theme=None if THEME == "light" else "streamlit")
+    st.plotly_chart(fig, width="stretch", config={**SVG, **config}, theme=None if THEME == "light" else "streamlit", key=key)
 
 def with_clock(label, fn, *args):
     """Run a slow call in a thread and show elapsed seconds while waiting."""
@@ -277,7 +279,12 @@ with tab_over:
         median(duration_min) median_duration FROM trips WHERE {WHERE} GROUP BY 1 ORDER BY trips DESC""")
     metric = st.selectbox("Map metric", ["trips", "avg_total", "median_duration"], format_func=label)
     if shapes:
-        show(zone_map(all_zones, shapes, metric), scrollZoom=False, displayModeBar=True)      # the wheel scrolls the page
+        if THEME == "dark":
+            view = st.radio("Map view" if lang == "en" else "Map এর এলাকা", list(MAP_VIEWS), horizontal=True)
+            show(zone_map_dark(all_zones, shapes, metric, view), key=f"map_{view}", scrollZoom=False, displayModeBar=True)
+            st.caption("White edge = the five highest zones. Brighter = higher. Hover over a zone for its numbers." + (" Each step on the color scale is 10 times more trips." if metric == "trips" else "")
+                       if lang == "en" else "সাদা দাগ = সবচেয়ে ওপরের পাঁচটি zone। যত উজ্জ্বল, তত বেশি। Zone এর ওপর cursor নিলে সংখ্যা দেখাবে।" + (" রঙের প্রতি ধাপে ট্রিপ ১০ গুণ।" if metric == "trips" else ""))
+        else: show(zone_map(all_zones, shapes, metric), scrollZoom=False, displayModeBar=True)      # the wheel scrolls the page
         st.caption("Zoom with the + and − buttons above the map. Drag to move it." if lang=="en" else "Map ছোট বড় করতে ওপরের + ও − বাটন চাপুন। সরাতে টেনে ধরুন।")
     else: st.info("Zone map needs the TLC zone shapes; they are not used with sample data or without internet.")
     show(zone_chart(all_zones.head(20), metric))
@@ -299,6 +306,62 @@ with tab_over:
                    "Score = ৬০% সক্রিয় ঘণ্টায় আয় + ৪০% চাহিদা, ফিল্টার করা ট্রিপ থেকে। ৫০ ট্রিপের কম জোন বাদ।")
 
 with tab_explore:
+    ex_find, ex_clean, ex_eda, ex_more = st.tabs(["Key findings", "Data cleaning", "EDA", "Patterns and tools"] if lang == "en" else
+                                                 ["মূল তথ্য", "ডেটা পরিষ্কার", "EDA", "প্যাটার্ন ও টুল"])
+
+@st.cache_data(show_spinner=False, max_entries=40)
+def eda_run(what, where, args, rows, *extra):
+    """Cached EDA numbers: same filters, no second calculation."""
+    return getattr(eda, what)(base.cursor(), where, list(args), *extra)
+eda_args = (WHERE, tuple(params), quality["clean"])
+
+with ex_find:
+    st.caption("Worked out from every trip that matches the filters. No AI." if lang == "en" else "ফিল্টারে মেলে এমন সব ট্রিপ থেকে হিসাব করা। AI ব্যবহার হয়নি।")
+    found = eda_run("findings", *eda_args)
+    for i in range(0, len(found), 2):
+        for box, (title, value, en, bn) in zip(st.columns(2), found[i:i+2]):
+            box.metric(eda.TITLES_BN[title] if lang == "bn" else title, value); box.caption(en if lang == "en" else bn)
+    hours = eda_run("by_hour", *eda_args)
+    show(eda.hour_chart(hours, "mph", "Average speed by hour", "Speed (mph)"))
+    show(eda.hour_chart(hours, "tip_pct", "Card tips by hour", "Tip (% of fare)"))
+    show(eda.hour_chart(hours, "per_mile", "Price per mile by hour", "USD per mile"))
+
+with ex_clean:
+    steps = cleaning_steps(con)
+    st.caption("The rules run one after another on the raw file. The sidebar filters do not change this part." if lang == "en" else
+               "নিয়মগুলো raw ফাইলের ওপর একটার পর একটা চলে। Sidebar এর ফিল্টারে এই অংশ বদলায় না।")
+    show(eda.cleaning_chart(steps))
+    why = {"Raw file": ("The TLC file as downloaded", "TLC থেকে নামানো ফাইল"),
+           "Outside October": ("Pickup date is not in October 2026", "Pickup এর তারিখ অক্টোবর ২০২৬ এর না"),
+           "Bad duration": ("Under 1 minute or over 180 minutes: usually a meter mistake, not a ride", "১ মিনিটের কম বা ১৮০ মিনিটের বেশি: সাধারণত মিটারের ভুল, আসল ট্রিপ না"),
+           "Negative money": ("Looks like a refund or correction, not a ride", "দেখে refund বা সংশোধন মনে হয়, ট্রিপ না"),
+           "Under 0.1 mile": ("The car hardly moved, so price per mile becomes absurd", "গাড়ি প্রায় নড়েনি, তাই প্রতি মাইলের ভাড়া অবাস্তব হয়ে যায়")}
+    st.dataframe(pd.DataFrame({"Step": steps["step"], "Why": [why[s][lang == "bn"] for s in steps["step"]], "Rows removed": steps["removed"].map("{:,}".format),
+                               "Rows left": steps["left"].map("{:,}".format)}), width="stretch", hide_index=True)
+    st.markdown((f"- **Missing passenger count:** {quality['missing_passengers']:,} rows, filled with 1. The trip itself is fine, so it stays.\n"
+                 f"- **Exact duplicates:** {quality['duplicate_rows']:,} found.\n- **Outliers:** kept. The check is under the Data quality card on the Overview tab.\n"
+                 "- **New columns:** duration, speed, price per mile, weekday, hour, weekend, zone and borough names.") if lang == "en" else
+                (f"- **যাত্রীসংখ্যা নেই:** {quality['missing_passengers']:,}টি সারি, ১ ধরা হয়েছে। ট্রিপ ঠিক আছে, তাই রাখা হয়েছে।\n"
+                 f"- **হুবহু duplicate:** {quality['duplicate_rows']:,}টি।\n- **Outlier:** রাখা হয়েছে। কারণ Overview এর Data quality card এর নিচে আছে।\n"
+                 "- **নতুন column:** সময়, গতি, প্রতি মাইলে ভাড়া, বার, ঘণ্টা, weekend, zone ও borough এর নাম।"))
+    if (profile["missing_pct"].astype(float) > 0).any(): show(eda.missing_chart(profile))
+
+with ex_eda:
+    col = st.selectbox("Column" if lang == "en" else "কোন column", list(eda.MEASURES), format_func=lambda c: eda.name(c, lang))
+    summary, hist, width = eda_run("distribution", *eda_args, col)
+    show(eda.distribution_chart(summary, hist, width, col, lang))
+    st.dataframe(pd.DataFrame([{"Trips": f"{int(summary['n']):,}", "Average": round(summary["mean"], 2), "Median": round(summary["median"], 2), "Std dev": round(summary["sd"], 2), "Min": round(summary["low"], 2),
+        "25%": round(summary["q1"], 2), "75%": round(summary["q3"], 2), "99%": round(summary["p99"], 2), "Max": round(summary["high"], 2), "Skew": round(summary["skew"], 2)}]), width="stretch", hide_index=True)
+    st.caption("The chart stops at the 99th percentile so the shape is visible. The table uses every trip." if lang == "en" else
+               "আকৃতি বোঝার জন্য chart ৯৯তম percentile এ থামে। Table এ সব ট্রিপ ধরা আছে।")
+    show(eda.correlation_chart(eda_run("correlation", *eda_args), lang))
+    st.caption("1 = they rise together, 0 = no straight-line link, -1 = one rises when the other falls. Correlation does not prove a cause." if lang == "en" else
+               "1 = একসাথে বাড়ে, 0 = সরল সম্পর্ক নেই, -1 = একটা বাড়লে অন্যটা কমে। Correlation মানেই কারণ না।")
+    show(eda.fare_chart(eda_run("fare_points", *eda_args)))
+    st.caption("Standard trips follow a line: more miles, more fare. JFK trips have a flat fare, so they form a level row." if lang == "en" else
+               "Standard ট্রিপে দূরত্ব বাড়লে ভাড়া বাড়ে। JFK ট্রিপের ভাড়া নির্দিষ্ট, তাই সেগুলো সমান সারিতে থাকে।")
+
+with ex_more:
     heat = per_day(fq(f"SELECT weekday, pickup_hour, count(*) trips FROM trips WHERE {WHERE} GROUP BY 1,2"), daily["pickup_date"])
     show(heatmap(heat))
     pk = peak_cell(heat)
@@ -533,7 +596,7 @@ with tab_ai:
                                        "n_test": fitted["n_test"], "split": "train Oct 1-20, test Oct 26-31 (time split, one seed)"},
                         "anomaly": anomalies(base.cursor())[3], "benchmark": b, "phrasings": p}
                 text = lambda x: json.dumps(x, indent=1, default=str, ensure_ascii=False)
-                st.session_state.evaluation = (b, p, make_eval_pdf(full, model_name(tested)), results_zip({"results.json": text(full), "benchmark/results/results.json": text(b), "benchmark/results/phrasings.json": text(p),
+                st.session_state.evaluation = (b, p, make_eval_pdf(full, model_name(tested), TEAM), results_zip({"results.json": text(full), "benchmark/results/results.json": text(b), "benchmark/results/phrasings.json": text(p),
                     "quality.json": text({**quality, "is_sample": is_sample}), "schema.json": text(schema)}))
                 note.empty()
             except RateLimited as e: note.error(str(e))
