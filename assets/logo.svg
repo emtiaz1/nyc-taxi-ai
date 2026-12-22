@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<rect width="256" height="256" rx="48" fill="#0B1220"/>
+<rect x="88" y="52" width="80" height="34" rx="8" fill="#FACC15"/>
+<text x="128" y="77" font-family="Arial" font-size="24" font-weight="bold" text-anchor="middle" fill="#0B1220">TAXI</text>
+<path d="M48 150 L70 96 Q74 86 88 86 L168 86 Q182 86 186 96 L208 150 Z" fill="#14B8A6"/>
+<rect x="82" y="98" width="40" height="34" rx="5" fill="#E0F2FE"/>
+<rect x="134" y="98" width="40" height="34" rx="5" fill="#E0F2FE"/>
+<rect x="38" y="148" width="180" height="42" rx="14" fill="#FACC15"/>
+<circle cx="72" cy="192" r="20" fill="#111827"/><circle cx="72" cy="192" r="9" fill="#E5E7EB"/>
+<circle cx="184" cy="192" r="20" fill="#111827"/><circle cx="184" cy="192" r="9" fill="#E5E7EB"/>
+<circle cx="58" cy="166" r="9" fill="#FEF9C3"/><circle cx="198" cy="166" r="9" fill="#FEF9C3"/>
+</svg>
