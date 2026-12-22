@@ -1,0 +1,260 @@
+"""Three-phase question engine: generate SQL -> guard+run -> explain. Gemini, Groq backup, rule fallback."""
+import json, os, re, threading, time
+import pandas as pd
+import requests
+from llm.guard import validate_sql
+
+QUERY_SECONDS = 5   # hard time limit for LLM-written SQL
+NO_KEY = "rule-based demo (no LLM key)"
+
+class LLMError(RuntimeError):
+    """The model gave no usable reply: empty, cut off, timed out or refused."""
+
+def _key(name):
+    """Read a key from environment or Streamlit secrets without printing it."""
+    if os.environ.get(name): return os.environ[name]
+    try:
+        import streamlit as st
+        return st.secrets.get(name, "")
+    except Exception:
+        return ""
+
+def system_prompt(schema):
+    """Six-part prompt: role, schema, samples, synonyms, business rules, output format."""
+    cols = "\n".join(f"- {c['column']} ({c['type']}): {c['description']} e.g. {c['samples']}" for c in schema["columns"])
+    syn = "\n".join(f"- {k} -> {v}" for k, v in schema["synonyms"].items())
+    rules = "\n".join(f"- {r}" for r in schema["rules"])
+    return f"""You are a DuckDB SQL analyst for NYC yellow taxi trips (October 2026).
+Table trips columns:
+{cols}
+Synonyms:
+{syn}
+Business rules:
+{rules}
+Output ONLY JSON: {{"sql": "one DuckDB SELECT ..."}} or {{"unanswerable": "reason"}} if the data cannot answer.
+Never use tables other than trips/zones. Never add a LIMIT above 1000. Always alias aggregates clearly.
+For follow-up questions, resolve "that", "it" or "those" from the conversation."""
+
+def _gemini(prompt, user):
+    """One Gemini call. Raises LLMError when the reply is empty or truncated."""
+    key = _key("GEMINI_API_KEY")
+    if not key: raise LLMError("no Gemini key")
+    model = _key("GEMINI_MODEL") or "gemini-3.8-flash"
+    r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers={"x-goog-api-key": key}, timeout=60,
+        json={"system_instruction": {"parts": [{"text": prompt}]},
+              "contents": [{"parts": [{"text": user}]}],
+              "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}})
+    r.raise_for_status()
+    cand = (r.json().get("candidates") or [{}])[0]
+    text = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []))
+    return _checked(text, cand.get("finishReason", ""))
+
+def _groq(prompt, user):
+    """One Groq call. Raises LLMError when the reply is empty or truncated."""
+    key = _key("GROQ_API_KEY")
+    if not key: raise LLMError("no Groq key")
+    r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=60,
+        headers={"Authorization": f"Bearer {key}"},
+        json={"model": _key("GROQ_MODEL") or "openai/gpt-oss-120b", "temperature": 0.1,
+              "response_format": {"type": "json_object"},
+              "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": user}]})
+    r.raise_for_status()
+    choice = r.json()["choices"][0]
+    return _checked(choice["message"].get("content"), choice.get("finish_reason", ""))
+
+def _checked(text, finish_reason):
+    """Validate one reply: finish_reason 'length'/'MAX_TOKENS' means cut off."""
+    if str(finish_reason).lower() in ("length", "max_tokens"):
+        raise LLMError("reply was cut off (finish_reason=length)")
+    if not text or not text.strip():
+        raise LLMError(f"empty reply (finish_reason={finish_reason or 'none'})")
+    return text
+
+def _reason(e):
+    """Short, key-free reason for a failed call."""
+    if isinstance(e, (requests.Timeout, TimeoutError)): return "timed out"
+    if isinstance(e, requests.HTTPError): return f"HTTP {e.response.status_code}"
+    return str(e) if isinstance(e, LLMError) else type(e).__name__
+
+def _llm(prompt, user):
+    """Try Gemini, then Groq. Returns (parsed JSON dict, provider) or raises LLMError with both reasons."""
+    reasons = []
+    for name, call in (("Gemini", _gemini), ("Groq (backup)", _groq)):
+        try:
+            found = re.search(r"\{.*\}", call(prompt, user), re.S)
+            if not found: raise LLMError("reply was not JSON")
+            return json.loads(found.group(0)), name
+        except Exception as e:
+            reasons.append(f"{name}: {_reason(e)}")
+    raise LLMError("; ".join(reasons))
+
+def has_key():
+    """True when at least one LLM provider is configured."""
+    return bool(_key("GEMINI_API_KEY") or _key("GROQ_API_KEY"))
+
+UNANSWERABLE = ["weather", "driver name", "driver's name", "license plate", "passenger name", "traffic camera", "accident"]
+
+# The no-key demo answers a question only if every content word is one its rules understand.
+_STOP = set("a an and are at average avg by did do does each for from happened has have how i in is it many me much of on per show "
+            "that the there this to total trip trips was were what when which who with taxi compare top most all across".split())
+_KNOWN = set("borough boroughs longest revenue income money made day daily tip tips rate card payment payments rush hour hours "
+             "weekend weekends weekday weekdays zone zones area areas neighborhood neighborhoods pickup fare fares type types".split())
+CANNOT = ("No LLM key is set, and the demo rules do not cover this question. "
+          "Add GEMINI_API_KEY or GROQ_API_KEY to answer it.")
+
+def fallback_sql(question, memory=None):
+    """Rule-based demo SQL when no LLM key is configured. Clearly labelled in the UI."""
+    q = question.lower()
+    if any(w in q for w in UNANSWERABLE):
+        return None, "The trip data has no information about that, so this cannot be answered from the dataset."
+    if set(re.findall(r"[a-z]+", q)) - _STOP - _KNOWN:
+        return None, CANNOT
+    if q.strip().startswith(("show that", "by hour", "per hour")) and memory and len(q.split()) <= 6:
+        return ("SELECT pickup_hour, count(*) AS trips, avg(duration_min) AS avg_duration_min "
+                "FROM trips GROUP BY pickup_hour ORDER BY pickup_hour"), None
+    if "longest" in q and "borough" in q:
+        return ("SELECT pickup_borough, avg(duration_min) AS avg_duration_min, count(*) AS trips "
+                "FROM trips GROUP BY pickup_borough ORDER BY avg_duration_min DESC"), None
+    if "revenue" in q or "income" in q or "money" in q:
+        if "day" in q or "daily" in q:
+            return ("SELECT pickup_date, sum(total_amount) AS revenue, count(*) AS trips "
+                    "FROM trips GROUP BY pickup_date ORDER BY pickup_date"), None
+        return ("SELECT pickup_borough, sum(total_amount) AS revenue, count(*) AS trips "
+                "FROM trips GROUP BY pickup_borough ORDER BY revenue DESC"), None
+    if "tip" in q:
+        return ("SELECT pickup_borough, avg(tip_amount/NULLIF(fare_amount,0)) AS tip_rate, avg(tip_amount) AS avg_tip, count(*) AS trips "
+                "FROM trips WHERE payment_label='Credit card' GROUP BY pickup_borough ORDER BY tip_rate DESC"), None
+    if "rush" in q:
+        return ("SELECT pickup_hour, count(*) AS trips FROM trips "
+                "WHERE weekday < 5 AND pickup_hour IN (7,8,16,17,18) GROUP BY pickup_hour ORDER BY pickup_hour"), None
+    if "weekend" in q:
+        return ("SELECT is_weekend, count(*) AS trips, avg(total_amount) AS avg_total, avg(duration_min) AS avg_duration_min "
+                "FROM trips GROUP BY is_weekend ORDER BY is_weekend"), None
+    if "payment" in q:
+        return ("SELECT payment_label, count(*) AS trips, avg(total_amount) AS avg_total FROM trips "
+                "GROUP BY payment_label ORDER BY trips DESC"), None
+    if "zone" in q or "area" in q or "neighborhood" in q:
+        return ("SELECT pickup_zone, count(*) AS trips, avg(total_amount) AS avg_total FROM trips "
+                "GROUP BY pickup_zone ORDER BY trips DESC LIMIT 15"), None
+    if "hour" in q:
+        return ("SELECT pickup_hour, count(*) AS trips, avg(total_amount) AS avg_total FROM trips "
+                "GROUP BY pickup_hour ORDER BY pickup_hour"), None
+    if "fare" in q:
+        return ("SELECT pickup_borough, avg(fare_amount) AS avg_fare, count(*) AS trips FROM trips "
+                "GROUP BY pickup_borough ORDER BY avg_fare DESC"), None
+    if "how many" in q or "total trips" in q or "count" in q:
+        return "SELECT count(*) AS trips, sum(total_amount) AS revenue FROM trips", None
+    return None, CANNOT
+
+class Memory:
+    """Last-5-turns conversation memory: question, SQL, short result summary."""
+    def __init__(self, max_turns=5):
+        self.turns, self.max_turns = [], max_turns
+    def add(self, question, sql, summary):
+        self.turns.append({"question": question, "sql": sql, "summary": summary})
+        self.turns = self.turns[-self.max_turns:]
+    def reset(self): self.turns = []
+    def context(self):
+        return "\n".join(f"Q: {t['question']}\nSQL: {t['sql']}\nResult: {t['summary']}" for t in self.turns)
+
+def run_sql(con, sql, seconds=QUERY_SECONDS):
+    """Run checked SQL on its own cursor and interrupt it after the time limit."""
+    cur = con.cursor()
+    timer = threading.Timer(seconds, cur.interrupt); timer.start()
+    try:
+        return cur.execute(sql).fetchdf()
+    except Exception as e:
+        if "interrupt" in f"{type(e).__name__} {e}".lower():
+            raise TimeoutError(f"query stopped after {seconds} seconds; use a simpler query")
+        raise
+    finally:
+        timer.cancel(); cur.close()
+
+def _explain(question, df):
+    """Phase 3. Returns (markdown answer, one-sentence caption, note about any LLM failure)."""
+    if len(df) == 0:
+        return "The query returned no rows. Try a wider question.", "", ""
+    note = ""
+    if has_key():
+        try:
+            d, _ = _llm("Explain the query result in Markdown: one bold headline sentence, then 2-3 bullets on the main "
+                        "comparison or pattern. Use only the numbers given and do not guess causes. "
+                        'Output JSON {"answer": "...", "caption": "one sentence saying what a chart of this shows"}',
+                        f"Question: {question}\nRows: {len(df)}\nResult:\n{df.head(40).to_csv(index=False)}")
+            if d.get("answer"): return d["answer"], d.get("caption", ""), ""
+            note = "LLM explanation was empty; showing plain numbers."
+        except LLMError as e:
+            note = f"LLM explanation failed ({e}); showing plain numbers."
+    first = ", ".join(f"{k} = {v:,.2f}" if isinstance(v, float) else f"{k} = {v}" for k, v in df.iloc[0].to_dict().items())
+    return f"The result has {len(df)} row(s). First row: {first}.", "", note
+
+def narrate(task, data_text):
+    """Live LLM commentary for presets, feature importance, model results and anomalies. Raises LLMError."""
+    d, provider = _llm("You are a careful data analyst writing for a taxi operations manager. Use only the numbers given. "
+                       "Never call a trip fraud; say unusual. State uncertainty when the data cannot show a cause. "
+                       'Output JSON {"answer": "Markdown with a short heading and 3-5 bullets"}',
+                       f"Task: {task}\nData:\n{data_text}")
+    if not d.get("answer"): raise LLMError("empty explanation")
+    return d["answer"], provider
+
+def ask(con, schema, question, memory=None, filters_text=""):
+    """Full pipeline. Returns dict(sql, df, answer, caption, note, provider, seconds, retries, error)."""
+    t0 = time.time()
+    out = {"question": question, "sql": None, "df": None, "answer": "", "caption": "", "note": "",
+           "provider": NO_KEY, "seconds": 0, "retries": 0, "error": None}
+    def done(**kw):
+        out.update(kw); out["seconds"] = round(time.time() - t0, 2); return out
+    prompt = system_prompt(schema)
+    history = memory.context() if memory and memory.turns else ""
+    user = ((f"Conversation so far:\n{history}\n\n" if history else "")
+            + (f"Active dashboard filters, apply them in WHERE unless the question overrides them: {filters_text}\n" if filters_text else "")
+            + f"Question: {question}")
+    live = has_key()
+    if live:
+        # With a key every answer is a live LLM call: a failure is shown, never replaced by a canned rule.
+        try: d, out["provider"] = _llm(prompt, user)
+        except LLMError as e:
+            return done(provider="none", error=str(e), answer=f"The LLM could not answer: {e}. Please try again.")
+        sql, unanswerable = d.get("sql"), d.get("unanswerable")
+    else:
+        sql, unanswerable = fallback_sql(question, memory.turns if memory else None)
+    if unanswerable: return done(answer=str(unanswerable))
+    for attempt in range(2):
+        try:
+            sql = validate_sql(sql); df = run_sql(con, sql); break
+        except Exception as e:
+            error = str(e)
+        if attempt == 1 or not live:
+            return done(sql=sql, error=error, answer=f"Query failed after {out['retries']} retry: {error}")
+        out["retries"] = 1
+        try:
+            d, out["provider"] = _llm(prompt, user + f"\nYour SQL failed: {sql}\nError: {error}\nReturn corrected JSON.")
+            sql = d.get("sql")
+        except LLMError as e:
+            return done(sql=sql, error=f"{error}; retry failed: {e}", answer=f"Query failed: {error}. The retry also failed: {e}.")
+    answer, caption, note = _explain(question, df)
+    if memory is not None:
+        memory.add(question, sql, f"{len(df)} rows; first rows {df.head(3).to_dict('records')}")
+    return done(sql=sql, df=df, answer=answer, caption=caption, note=note)
+
+PRESET_TASKS = {
+    "Dataset Overview": "Summarise the size, money, trip length and busiest and quietest pickup zones.",
+    "Weekday vs Weekend": "Compare weekday and weekend trips. Tips are card tips only.",
+    "Anomaly Report": "Point out the most unusual trips and say which number makes each one unusual."}
+
+def preset_insights(con, where="TRUE", params=()):
+    """Three preset tables computed by SQL under the dashboard filters; the LLM only writes about them."""
+    run = lambda sql: con.cursor().execute(sql.replace("{W}", where), list(params)).fetchdf()
+    zones = "SELECT pickup_zone AS item, count(*) AS trips, avg(total_amount) AS avg_total, avg(duration_min) AS avg_duration_min FROM trips WHERE {W} GROUP BY 1"
+    return {
+        "Dataset Overview": pd.concat([
+            run("""SELECT 'All trips' AS item, count(*) AS trips, avg(total_amount) AS avg_total,
+                avg(duration_min) AS avg_duration_min FROM trips WHERE {W}"""),
+            run(zones + " ORDER BY trips DESC LIMIT 5"), run(zones + " HAVING count(*) >= 30 ORDER BY trips LIMIT 5")], ignore_index=True),
+        "Weekday vs Weekend": run("""SELECT CASE WHEN is_weekend THEN 'Weekend' ELSE 'Weekday' END AS day_type,
+            count(*) AS trips, count(*) / count(DISTINCT pickup_date) AS trips_per_day, avg(total_amount) AS avg_total,
+            avg(duration_min) AS avg_duration_min, avg(tip_amount) FILTER (WHERE payment_label='Credit card') AS avg_card_tip
+            FROM trips WHERE {W} GROUP BY 1 ORDER BY 1"""),
+        "Anomaly Report": run("""SELECT pickup_zone, dropoff_zone, duration_min, trip_distance, total_amount, speed_mph
+            FROM trips WHERE ({W}) AND (speed_mph > 60 OR total_amount > 300) ORDER BY total_amount DESC LIMIT 20""")}
