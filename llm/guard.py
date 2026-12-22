@@ -1,20 +1,20 @@
-"""SQL guard: parse generated SQL and allow exactly one safe SELECT over our tables."""
+"""Check the generated SQL before running it. One safe SELECT, nothing else."""
 import sqlglot
 from sqlglot import exp
 
 ALLOWED_TABLES = {"trips", "zones"}
 ALLOWED_FUNCTIONS = {"count","sum","avg","min","max","round","abs","coalesce","nullif","hour","date_trunc",
  "extract","cast","case","median","quantile_cont","approx_count_distinct","lower","upper","length","sqrt","power","log",
- # read-only date, ranking and statistics functions
+ # date / ranking / stats helpers, all read-only
  "dayname","monthname","strftime","date_part","isodow","dayofweek","day","month","minute","date_diff",
  "rank","dense_rank","row_number","lag","lead","stddev","stddev_samp","corr","floor","ceil","concat","if"}
 MAX_ROWS = 1000
 
 class GuardError(ValueError):
-    """Raised when generated SQL fails a safety check."""
+    """SQL did not pass the safety check."""
 
 def validate_sql(sql):
-    """Return a safe SQL string with LIMIT enforced, or raise GuardError with the reason."""
+    """Give back safe SQL (with a LIMIT), or raise GuardError saying why not."""
     if not sql or not sql.strip():
         raise GuardError("empty SQL")
     try:
@@ -33,15 +33,15 @@ def validate_sql(sql):
                           exp.Copy, exp.Command, exp.Set, exp.Pragma, exp.Attach, exp.LoadData)):
             raise GuardError(f"forbidden statement part: {type(n).__name__}")
     tables = {t.name.lower() for t in stmt.find_all(exp.Table)}
-    # CTE names are not real tables
+    # CTE names look like tables but are not
     ctes = {c.alias_or_name.lower() for c in stmt.find_all(exp.CTE)}
     bad_tables = tables - ALLOWED_TABLES - ctes
     if bad_tables:
         raise GuardError(f"tables not allowed: {sorted(bad_tables)}")
     for fn in stmt.find_all(exp.Func):
-        # Operators/predicates (IN, <, AND...) are Func subclasses in sqlglot; allow them.
-        # Only real function calls are checked: known sqlglot function classes must be
-        # allowlisted by class name, anonymous calls (read_csv, http_get...) by name.
+        # IN, <, AND etc. show up as Func in sqlglot, let those through.
+        # Real calls get checked: known ones by class name,
+        # unknown ones (read_csv, http_get...) by name.
         if isinstance(fn, (exp.Predicate, exp.Binary, exp.Unary, exp.Connector, exp.Paren)):
             continue
         name = (fn.sql(dialect="duckdb").split("(")[0].strip().lower())
@@ -53,7 +53,7 @@ def validate_sql(sql):
                    "lower":"lower","upper":"upper","length":"length","sqrt":"sqrt","power":"power","log":"log"}
         if aliases.get(base, base) not in ALLOWED_FUNCTIONS and name not in ALLOWED_FUNCTIONS:
             raise GuardError(f"function not allowed: {name or base}")
-    # Enforce row cap
+    # cap the rows
     limit = stmt.args.get("limit")
     if limit is None:
         stmt.set("limit", exp.Limit(expression=exp.Literal.number(MAX_ROWS)))

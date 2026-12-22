@@ -1,4 +1,4 @@
-"""Three-phase question engine: generate SQL -> guard+run -> explain.
+"""Question flow: write SQL, check + run it, then explain the result.
 
 Groq is the primary LLM (fast SQL generation, enough for this task); Gemini is
 the fallback when Groq fails or returns unusable JSON; rule-based demo last.
@@ -8,10 +8,10 @@ import pandas as pd
 import requests
 from llm.guard import validate_sql
 
-QUERY_SECONDS = 5   # hard time limit for LLM-written SQL
+QUERY_SECONDS = 5   # LLM SQL gets 5s, no more
 
 def detect_language(text):
-    """'bn' when the text contains Bengali script, else 'en'."""
+    """Bengali letters in the text? Then 'bn', else 'en'."""
     return "bn" if any("\u0980" <= ch <= "\u09ff" for ch in str(text)) else "en"
 
 LANG_RULE = {"en": "Answer in English.",
@@ -19,10 +19,10 @@ LANG_RULE = {"en": "Answer in English.",
 NO_KEY = "rule-based demo (no LLM key)"
 
 class LLMError(RuntimeError):
-    """The model gave no usable reply: empty, cut off, timed out or refused."""
+    """Model reply was useless: empty, cut off, timed out, whatever."""
 
 def _key(name):
-    """Read a key from environment or Streamlit secrets without printing it."""
+    """Get a key from env / Streamlit secrets. Never print it."""
     if os.environ.get(name): return os.environ[name]
     try:
         import streamlit as st
@@ -31,7 +31,7 @@ def _key(name):
         return ""
 
 def system_prompt(schema):
-    """Six-part prompt: role, schema, samples, synonyms, business rules, output format."""
+    """Build the prompt: role, schema, examples, synonyms, rules, format."""
     cols = "\n".join(f"- {c['column']} ({c['type']}): {c['description']} e.g. {c['samples']}" for c in schema["columns"])
     syn = "\n".join(f"- {k} -> {v}" for k, v in schema["synonyms"].items())
     rules = "\n".join(f"- {r}" for r in schema["rules"])
@@ -49,7 +49,7 @@ Questions may be in English or Bangla (বাংলা); understand both, SQL st
 If unanswerable, write the reason in the same language as the question."""
 
 def _gemini(prompt, user):
-    """One Gemini call. Raises LLMError when the reply is empty or truncated."""
+    """Ask Gemini once. Empty/short reply -> LLMError."""
     key = _key("GEMINI_API_KEY")
     if not key: raise LLMError("no Gemini key")
     model = _key("GEMINI_MODEL") or "gemini-3.8-flash"
@@ -64,7 +64,7 @@ def _gemini(prompt, user):
     return _checked(text, cand.get("finishReason", ""))
 
 def _groq(prompt, user):
-    """One Groq call. Raises LLMError when the reply is empty or truncated."""
+    """Ask Groq once. Same deal as Gemini above."""
     key = _key("GROQ_API_KEY")
     if not key: raise LLMError("no Groq key")
     r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=60,
@@ -77,7 +77,7 @@ def _groq(prompt, user):
     return _checked(choice["message"].get("content"), choice.get("finish_reason", ""))
 
 def _checked(text, finish_reason):
-    """Validate one reply: finish_reason 'length'/'MAX_TOKENS' means cut off."""
+    """'length' / 'MAX_TOKENS' finish reason = reply got cut off."""
     if str(finish_reason).lower() in ("length", "max_tokens"):
         raise LLMError("reply was cut off (finish_reason=length)")
     if not text or not text.strip():
@@ -85,13 +85,13 @@ def _checked(text, finish_reason):
     return text
 
 def _reason(e):
-    """Short, key-free reason for a failed call."""
+    """Short failure reason, no key in it."""
     if isinstance(e, (requests.Timeout, TimeoutError)): return "timed out"
     if isinstance(e, requests.HTTPError): return f"HTTP {e.response.status_code}"
     return str(e) if isinstance(e, LLMError) else type(e).__name__
 
 def _llm(prompt, user):
-    """Try Groq first (primary, fast), then Gemini (backup).
+    """Groq first, it is fast. Gemini only if Groq fails.
 
     Returns (parsed JSON dict, provider) or raises LLMError with both reasons.
     """
@@ -106,12 +106,12 @@ def _llm(prompt, user):
     raise LLMError("; ".join(reasons))
 
 def has_key():
-    """True when at least one LLM provider is configured."""
+    """Any provider key set?"""
     return bool(_key("GEMINI_API_KEY") or _key("GROQ_API_KEY"))
 
 UNANSWERABLE = ["weather", "driver name", "driver's name", "license plate", "passenger name", "traffic camera", "accident"]
 
-# The no-key demo answers a question only if every content word is one its rules understand.
+# No-key demo is picky: every word has to match a rule it knows.
 _STOP = set("a an and are at average avg by did do does each for from happened has have how i in is it many me much of on per show "
             "that the there this to total trip trips was were what when which who with taxi compare top most all across".split())
 _KNOWN = set("borough boroughs longest revenue income money made day daily tip tips rate card payment payments rush hour hours "
@@ -125,8 +125,8 @@ BN_WORDS = {"বরো": "borough", "আয়": "revenue", "রাজস্ব"
             "মোট ট্রিপ": "total trips", "কতগুলো ট্রিপ": "how many trips", "রাশ": "rush", "আবহাওয়া": "weather"}
 
 def fallback_sql(question, memory=None):
-    """Rule-based demo SQL when no LLM key is configured. Clearly labelled in the UI.
-    Bangla questions are mapped word-by-word onto the same English rules."""
+    """No key? Fall back to simple rules (labelled as demo in the UI).
+    Bangla words get mapped onto the same English rules."""
     q = question.lower()
     for bn, en in BN_WORDS.items():
         q = q.replace(bn, f" {en} ")
@@ -173,7 +173,7 @@ def fallback_sql(question, memory=None):
     return None, CANNOT
 
 class Memory:
-    """Last-5-turns conversation memory: question, SQL, short result summary."""
+    """Remember the last 5 turns, just enough for follow-ups."""
     def __init__(self, max_turns=5):
         self.turns, self.max_turns = [], max_turns
     def add(self, question, sql, summary):
@@ -184,7 +184,7 @@ class Memory:
         return "\n".join(f"Q: {t['question']}\nSQL: {t['sql']}\nResult: {t['summary']}" for t in self.turns)
 
 def run_sql(con, sql, seconds=QUERY_SECONDS):
-    """Run checked SQL on its own cursor and interrupt it after the time limit."""
+    """Run the checked SQL, kill it if it runs too long."""
     cur = con.cursor()
     timer = threading.Timer(seconds, cur.interrupt); timer.start()
     try:
@@ -198,7 +198,7 @@ def run_sql(con, sql, seconds=QUERY_SECONDS):
 
 def _explain(question, df, lang=None):
     lang = lang or detect_language(question)
-    """Phase 3. Returns (markdown answer, one-sentence caption, note about any LLM failure)."""
+    """Last step: turn the result into a readable answer + caption."""
     if len(df) == 0:
         return ("কোনো row পাওয়া যায়নি। আরেকটু বড় পরিসরে প্রশ্ন করুন।" if lang == "bn"
                 else "The query returned no rows. Try a wider question."), "", ""
@@ -219,7 +219,7 @@ def _explain(question, df, lang=None):
     return f"The result has {len(df)} row(s). First row: {first}.", "", note
 
 def narrate(task, data_text, lang='en'):
-    """Live LLM commentary for presets, feature importance, model results and anomalies. Raises LLMError."""
+    """Ask the LLM to comment on a table (presets, model results, anomalies)."""
     d, provider = _llm("You are a careful data analyst writing for a taxi operations manager. Use only the numbers given. "
                        "Never call a trip fraud; say unusual. State uncertainty when the data cannot show a cause. " + LANG_RULE.get(lang, LANG_RULE["en"]) + " "
                        'Output JSON {"answer": "Markdown with a short heading and 3-5 bullets"}',
@@ -228,7 +228,7 @@ def narrate(task, data_text, lang='en'):
     return d["answer"], provider
 
 def ask(con, schema, question, memory=None, filters_text=""):
-    """Full pipeline. Returns dict(sql, df, answer, caption, note, provider, seconds, retries, error)."""
+    """Whole flow in one call. Returns sql, df, answer, provider, timing etc."""
     t0 = time.time()
     lang = detect_language(question)
     out = {"question": question, "sql": None, "df": None, "answer": "", "caption": "", "note": "",
@@ -242,7 +242,7 @@ def ask(con, schema, question, memory=None, filters_text=""):
             + f"Question: {question}")
     live = has_key()
     if live:
-        # With a key every answer is a live LLM call: a failure is shown, never replaced by a canned rule.
+        # With a key, failures are shown as-is. No quietly swapping in a canned answer.
         try: d, out["provider"] = _llm(prompt, user)
         except LLMError as e:
             return done(provider="none", error=str(e), answer=f"The LLM could not answer: {e}. Please try again.")
@@ -274,7 +274,7 @@ PRESET_TASKS = {
     "Anomaly Report": "Point out the most unusual trips and say which number makes each one unusual."}
 
 def preset_insights(con, where="TRUE", params=()):
-    """Three preset tables computed by SQL under the dashboard filters; the LLM only writes about them."""
+    """Preset tables come from SQL + filters. LLM only writes the words."""
     run = lambda sql: con.cursor().execute(sql.replace("{W}", where), list(params)).fetchdf()
     zones = "SELECT pickup_zone AS item, count(*) AS trips, avg(total_amount) AS avg_total, avg(duration_min) AS avg_duration_min FROM trips WHERE {W} GROUP BY 1"
     return {
