@@ -1,4 +1,5 @@
 """The six charts sir asked for, plus auto chart picking for AI answers."""
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -48,6 +49,28 @@ def dual_axis_line(df):
         yaxis=dict(title="Trips"), yaxis2=dict(title="Avg fare (USD)", overlaying="y", side="right", showgrid=False),
         legend=dict(orientation="h", y=1.12, x=1, xanchor="right"))
     return fig
+
+MAP_VIEWS = {"New York City": (40.72, -73.94, 9.4), "Manhattan": (40.765, -73.975, 11), "World": (25, -40, 0.6)}
+
+def zone_map_dark(df, geojson, metric="trips", view="New York City"):
+    """Dark theme: zones over a real street map. The five highest zones get a white edge."""
+    d = df.dropna(subset=["zone_id"]).sort_values(metric).reset_index(drop=True)
+    lat, lon, zoom = MAP_VIEWS[view]
+    if metric == "trips":
+        # Log colors: Manhattan has 1,000 times more trips than some zones and would hide the rest.
+        color = np.log10(d[metric].clip(lower=1)); low, high = 0.0, max(1.0, float(color.max()))
+        ticks = list(range(int(high) + 1)); names = [f"{10**t:,}" for t in ticks]; bar = dict(tickvals=ticks, ticktext=names)
+    else:
+        color = d[metric]; steady = d.loc[d["trips"] >= 100, metric] if (d["trips"] >= 100).any() else d[metric]
+        low, high, bar = float(steady.quantile(0.02)), float(steady.quantile(0.98)), {}
+    top = d.index >= len(d) - 5
+    fig = go.Figure(go.Choroplethmap(geojson=geojson, locations=d["zone_id"], z=color, zmin=low, zmax=high,
+        colorscale=[[0, "#1E40AF"], [0.45, "#0EA5B7"], [0.75, "#A3E635"], [1, "#FDE047"]],
+        marker=dict(opacity=0.72, line=dict(color=np.where(top, "#FFFFFF", "#0B1220").tolist(), width=np.where(top, 3, 0.6).tolist())),
+        customdata=d[["pickup_zone", "trips", "avg_total", "median_duration"]], colorbar=dict(title=label(metric), **bar),
+        hovertemplate="<b>%{customdata[0]}</b><br>Trips: %{customdata[1]:,}<br>Average total: $%{customdata[2]:.2f}<br>Median time: %{customdata[3]:.1f} min<extra></extra>"))
+    return fig.update_layout(title=f"{label(metric)} by pickup zone", height=640, margin=dict(l=0, r=0, b=0),
+                             map=dict(style="carto-darkmatter", center=dict(lat=lat, lon=lon), zoom=zoom))
 
 def zone_map(df, geojson, metric="trips"):
     """Chart 2: pickup zone map. Needs zone_id, pickup_zone, metric."""
