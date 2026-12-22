@@ -20,21 +20,43 @@ def play(monkeypatch, replies, key="GROQ_API_KEY"):
         seen.append(user); r = next(it)
         if isinstance(r, Exception): raise r
         return r
-    monkeypatch.setattr(P, "_groq", call); return seen
+    down = lambda *a: (_ for _ in ()).throw(P.LLMError("down"))
+    monkeypatch.setattr(P, "_groq2", down); monkeypatch.setattr(P, "_groq", call); return seen
 
-def test_groq_is_primary_and_gemini_not_called(db, monkeypatch):
-    play(monkeypatch, [SQL, TEXT])
-    monkeypatch.setattr(P, "_gemini", lambda *a: pytest.fail("Gemini called although Groq succeeded"))
-    r = P.ask(*db, "fare by weekday")
-    assert r["provider"] == "Groq" and r["error"] is None
+def down(*a):
+    raise P.LLMError("limit")
 
-def test_gemini_backup_when_groq_fails(db, monkeypatch):
+def all_keys(monkeypatch, **calls):
+    """All providers down, except the ones given."""
     monkeypatch.setenv("GROQ_API_KEY", "test"); monkeypatch.setenv("GEMINI_API_KEY", "test")
-    monkeypatch.setattr(P, "_groq", lambda *a: (_ for _ in ()).throw(P.LLMError("down")))
-    replies = iter([SQL, TEXT])
-    monkeypatch.setattr(P, "_gemini", lambda *a: next(replies))
+    for name in ("_gemini", "_groq", "_groq2"): monkeypatch.setattr(P, name, calls.get(name, down))
+
+@pytest.mark.parametrize("fn,label", [("_gemini", "Gemini"), ("_groq", "Groq"), ("_groq2", "Groq (second model)")])
+def test_next_model_answers_when_earlier_ones_fail(db, monkeypatch, fn, label):
+    replies = iter([SQL, TEXT]); all_keys(monkeypatch, **{fn: lambda *a: next(replies)})
     r = P.ask(*db, "fare by weekday")
-    assert r["provider"] == "Gemini (backup)" and r["error"] is None
+    assert r["provider"] == label and r["error"] is None
+
+def test_gemini_goes_first(db, monkeypatch):
+    replies = iter([SQL, TEXT]); busy = lambda *a: pytest.fail("a backup was called although Gemini worked")
+    all_keys(monkeypatch, _gemini=lambda *a: next(replies), _groq=busy, _groq2=busy)
+    assert P.ask(*db, "fare by weekday")["provider"] == "Gemini"
+
+def test_benchmark_mode_never_mixes_models(db, monkeypatch):
+    play(monkeypatch, [P.LLMError("limit")])
+    monkeypatch.setattr(P, "_groq2", lambda *a: pytest.fail("another model was used"))
+    r = P.ask(*db, "fare by weekday", only="Groq")
+    assert r["error"] and r["df"] is None
+
+def test_second_model_sends_its_own_name(monkeypatch):
+    sent = {}
+    class Reply:
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
+    monkeypatch.setenv("GROQ_API_KEY", "test"); monkeypatch.delenv("GROQ_MODEL_2", raising=False)
+    monkeypatch.setattr(P.requests, "post", lambda *a, **k: sent.update(k["json"]) or Reply())
+    P._groq2("p", "u"); assert sent["model"] == "qwen/qwen3.8-27b" and sent["reasoning_format"] == "hidden"
+    sent.clear(); P._groq("p", "u"); assert "reasoning_format" not in sent
 
 def test_good_answer_has_caption(db, monkeypatch):
     play(monkeypatch, [SQL, TEXT]); r = P.ask(*db, "fare by weekday")

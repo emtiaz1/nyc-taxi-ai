@@ -57,3 +57,23 @@ def test_excel_opens_again():
 
 def test_short_number():
     assert [short_number(x) for x in (4143210, 345155, 875)] == ["4.14M", "345.2K", "875"]
+
+def test_report_benchmark_has_ten_questions_of_many_kinds():
+    import json, os
+    from benchmark import run as B
+    here = os.path.dirname(B.__file__)
+    load = lambda f: json.load(open(os.path.join(here, f), encoding="utf-8"))
+    kinds = [q["type"] for q in load("questions.json") if q["id"] in B.REPORT_IDS]
+    assert len(kinds) == 10 and len(set(kinds)) >= 6 and len(load("phrasings.json")) == 10
+
+def test_rate_limit_waits_then_stops_without_a_score(monkeypatch):
+    from benchmark import run as B
+    ok, busy = {"error": None, "note": ""}, {"error": "Gemini: HTTP 429", "note": ""}
+    monkeypatch.setattr(B.time, "sleep", lambda s: None)
+    replies = iter([busy, ok]); monkeypatch.setattr(B, "ask", lambda *a, **k: next(replies))
+    assert B._ask(progress=lambda m: None) is ok
+    for error in ("Gemini: HTTP 429", "Gemini: timed out", "Gemini: no Gemini key"):
+        monkeypatch.setattr(B, "ask", lambda *a, **k: {"error": error, "note": ""})
+        with pytest.raises(B.RateLimited): B._ask(progress=lambda m: None)
+    wrong = {"error": "Query failed: column nope not found", "note": ""}      # a real mistake still counts
+    monkeypatch.setattr(B, "ask", lambda *a, **k: wrong); assert B._ask() is wrong
