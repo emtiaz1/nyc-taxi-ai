@@ -42,8 +42,10 @@ Synonyms:
 {syn}
 Business rules:
 {rules}
-Output ONLY JSON: {{"sql": "one DuckDB SELECT ..."}} or {{"unanswerable": "reason"}} if the data cannot answer.
+Output ONLY JSON: {{"sql": "one DuckDB SELECT ...", "main_metric": "alias of the number column that answers the question"}} or {{"unanswerable": "reason"}} if the data cannot answer.
 Never use tables other than trips/zones. Never add a LIMIT above 1000. Always alias aggregates clearly.
+For "which is highest/lowest" return every group sorted best first, not LIMIT 1, so the answer can be compared and charted. If the user asks for a top N, use that N.
+To compare a few named groups, return one row per group with a label column, not one wide row.
 For follow-up questions, resolve "that", "it" or "those" from the conversation.
 Questions may be in English or Bangla (বাংলা); understand both, SQL stays the same.
 If unanswerable, write the reason in the same language as the question."""
@@ -196,6 +198,12 @@ def run_sql(con, sql, seconds=QUERY_SECONDS):
     finally:
         timer.cancel(); cur.close()
 
+def _readable(df):
+    """Table for the LLM: weekday names, no 14-digit decimals."""
+    from viz.charts import day_names
+    d = day_names(df)
+    return d.round({c: 4 for c in d.select_dtypes("float")})
+
 def _explain(question, df, lang=None):
     lang = lang or detect_language(question)
     """Last step: turn the result into a readable answer + caption."""
@@ -206,9 +214,10 @@ def _explain(question, df, lang=None):
     if has_key():
         try:
             d, _ = _llm("Explain the query result in Markdown: one bold headline sentence, then 2-3 bullets on the main "
-                        "comparison or pattern. Use only the numbers given and do not guess causes. " + LANG_RULE[lang] + " "
+                        "comparison or pattern. Use only the numbers given and do not guess causes. Show at most 2 decimals. "
+                        "If a number looks impossible (for example a very large cost per mile), say so instead of presenting it as fact. " + LANG_RULE[lang] + " "
                         'Output JSON {"answer": "...", "caption": "one sentence saying what a chart of this shows"}',
-                        f"Question: {question}\nRows: {len(df)}\nResult:\n{df.head(40).to_csv(index=False)}")
+                        f"Question: {question}\nRows: {len(df)}\nResult:\n{_readable(df.head(40)).to_csv(index=False)}")
             if d.get("answer"): return d["answer"], d.get("caption", ""), ""
             note = "LLM explanation was empty; showing plain numbers."
         except LLMError as e:
@@ -232,7 +241,7 @@ def ask(con, schema, question, memory=None, filters_text=""):
     t0 = time.time()
     lang = detect_language(question)
     out = {"question": question, "sql": None, "df": None, "answer": "", "caption": "", "note": "",
-           "provider": NO_KEY, "seconds": 0, "retries": 0, "error": None, "language": lang}
+           "metric": None, "provider": NO_KEY, "seconds": 0, "retries": 0, "error": None, "language": lang}
     def done(**kw):
         out.update(kw); out["seconds"] = round(time.time() - t0, 2); return out
     prompt = system_prompt(schema)
@@ -246,7 +255,7 @@ def ask(con, schema, question, memory=None, filters_text=""):
         try: d, out["provider"] = _llm(prompt, user)
         except LLMError as e:
             return done(provider="none", error=str(e), answer=f"The LLM could not answer: {e}. Please try again.")
-        sql, unanswerable = d.get("sql"), d.get("unanswerable")
+        sql, unanswerable, out["metric"] = d.get("sql"), d.get("unanswerable"), d.get("main_metric")
     else:
         sql, unanswerable = fallback_sql(question, memory.turns if memory else None)
     if unanswerable: return done(answer=str(unanswerable))
@@ -260,7 +269,7 @@ def ask(con, schema, question, memory=None, filters_text=""):
         out["retries"] = 1
         try:
             d, out["provider"] = _llm(prompt, user + f"\nYour SQL failed: {sql}\nError: {error}\nReturn corrected JSON.")
-            sql = d.get("sql")
+            sql, out["metric"] = d.get("sql"), d.get("main_metric")
         except LLMError as e:
             return done(sql=sql, error=f"{error}; retry failed: {e}", answer=f"Query failed: {error}. The retry also failed: {e}.")
     answer, caption, note = _explain(question, df, lang)
