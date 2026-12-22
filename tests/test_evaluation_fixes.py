@@ -88,3 +88,8 @@ def test_pdf_joins_bangla_letters_and_keeps_english():
     word = "\u0995\u09cd\u09b7"                     # three characters, one joined letter
     assert str(shapeStr(word, style.fontName, 10)) != word
     assert _rich("a < b \u2192 c") == "a &lt; b -&gt; c"
+
+def test_pdf_text_is_justified_but_sql_is_not():
+    from reports.export import _pdf_styles
+    styles = _pdf_styles()
+    assert styles["Normal"].alignment == 4 and styles["Code left"].alignment == 0
