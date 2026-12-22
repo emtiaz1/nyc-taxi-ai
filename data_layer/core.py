@@ -1,4 +1,4 @@
-"""Data layer: download, clean, profile and query NYC yellow taxi trips with DuckDB."""
+"""Data side: download, clean and query the taxi trips with DuckDB."""
 import json, logging, os, time, urllib.request
 import duckdb, pandas as pd
 
@@ -27,7 +27,7 @@ SAMPLE_ZONES = [(4,"Manhattan","Alphabet City"),(13,"Manhattan","Battery Park"),
 (256,"Brooklyn","Williamsburg"),(33,"Brooklyn","Brooklyn Heights"),(25,"Brooklyn","Boerum Hill")]
 
 def _download(url, path):
-    """Download url to path atomically."""
+    """Download to a temp file first, then move it in place."""
     tmp = path + ".part"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as f:
@@ -38,7 +38,7 @@ def _download(url, path):
     os.replace(tmp, path)
 
 def make_sample(n=60000, seed=42):
-    """Generate a clearly-labelled synthetic sample with the raw TLC schema (offline fallback)."""
+    """Fake sample data, clearly labelled. Only for offline fallback."""
     import numpy as np
     rng = np.random.default_rng(seed)
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -69,7 +69,7 @@ def make_sample(n=60000, seed=42):
     return trip_path, zone_path, True
 
 def ensure_data(force_sample=False):
-    """Return (trip_parquet, zone_csv, is_sample). Downloads real Oct-2026 TLC data if missing."""
+    """Give back (parquet, zone csv, is_sample). Downloads real data if needed."""
     os.makedirs(DATA_DIR, exist_ok=True)
     trip = os.path.join(DATA_DIR, "yellow_2026-10.parquet")
     zone = os.path.join(DATA_DIR, "zones.csv")
@@ -85,7 +85,7 @@ def ensure_data(force_sample=False):
         return make_sample()
 
 def shapefile_to_geojson(zip_path, out_path):
-    """Convert the TLC zone shapefile (state-plane feet) to a small lat/lon GeoJSON keyed by zone ID."""
+    """Zone shapefile -> small lat/lon GeoJSON, keyed by zone ID."""
     import shapefile
     from pyproj import Transformer
     to_ll = Transformer.from_crs("EPSG:2263", "EPSG:4326", always_xy=True)
@@ -93,7 +93,7 @@ def shapefile_to_geojson(zip_path, out_path):
         xs, ys = to_ll.transform([p[0] for p in points], [p[1] for p in points])
         out = []
         for x, y in zip(xs, ys):
-            pt = [round(x, 4), round(y, 4)]          # about 10 m: enough for a city map
+            pt = [round(x, 4), round(y, 4)]          # ~10 m precision, plenty for a city map
             if not out or pt != out[-1]: out.append(pt)
         return out
     features = []
@@ -110,7 +110,7 @@ def shapefile_to_geojson(zip_path, out_path):
         json.dump({"type": "FeatureCollection", "features": features}, f)
 
 def zone_geojson():
-    """Return the zone GeoJSON dict, building it once from the TLC shapefile; None if unavailable."""
+    """Zone GeoJSON, built once and cached. None if it cannot be built."""
     path = os.path.join(DATA_DIR, "zones.geojson")
     try:
         if not os.path.exists(path):
@@ -126,7 +126,7 @@ CLEAN_WHERE = """tpep_pickup_datetime >= TIMESTAMP '2026-10-01' AND tpep_pickup_
  AND fare_amount >= 0 AND total_amount >= 0 AND trip_distance > 0"""
 
 def connect(trip_path=None, zone_path=None):
-    """Open DuckDB with raw_trips, zones and cleaned trips views. External access locked after setup."""
+    """Open DuckDB with raw/zones/cleaned views, then lock external access."""
     if trip_path is None:
         trip_path, zone_path, _ = ensure_data()
     con = duckdb.connect()
@@ -153,7 +153,7 @@ def connect(trip_path=None, zone_path=None):
       LEFT JOIN zones pu ON r.PULocationID = pu.zone_id
       LEFT JOIN zones do_ ON r.DOLocationID = do_.zone_id
       WHERE {CLEAN_WHERE}""")
-    # Materialise cleaned trips + quality counts, then lock file/network access.
+    # Save cleaned trips + quality counts, then lock file/network access.
     q = _quality_counts(con)
     con.execute("CREATE TABLE trips_tbl AS SELECT * FROM trips")
     con.execute("DROP VIEW trips"); con.execute("ALTER TABLE trips_tbl RENAME TO trips")
@@ -163,8 +163,8 @@ def connect(trip_path=None, zone_path=None):
     con.execute("CREATE TABLE quality_kv (k VARCHAR, v BIGINT)")
     con.executemany("INSERT INTO quality_kv VALUES (?,?)", list(q.items()))
     con.execute("DROP VIEW raw_trips")
-    # Lock down: generated SQL must not reach files/network (defence in depth, not a full sandbox).
-    # No try/except: if the lock fails the app must not start unprotected.
+    # Generated SQL should not reach files or network. Not a full sandbox, still worth it.
+    # No try/except here on purpose: lock fails, app does not start.
     con.execute("SET enable_external_access=false"); con.execute("SET lock_configuration=true")
     return con
 
@@ -181,20 +181,20 @@ def _quality_counts(con):
     q["removed"] = int(q["raw"] - q["clean"])
     q["duplicate_rows"] = con.execute("SELECT count(*) - count(DISTINCT hash(r)) FROM raw_trips r").fetchone()[0]
     for col in ("fare_amount", "trip_distance", "duration_min"):
-        # IQR rule on cleaned trips: outside [Q1 - 1.5 IQR, Q3 + 1.5 IQR]. Reported, not removed.
+        # IQR outliers: counted and reported, not deleted.
         q[f"iqr_outliers_{col}"] = con.execute(f"""WITH b AS (SELECT quantile_cont({col},0.25) q1, quantile_cont({col},0.75) q3 FROM trips)
             SELECT count(*) FROM trips, b WHERE {col} < q1-1.5*(q3-q1) OR {col} > q3+1.5*(q3-q1)""").fetchone()[0]
     return {k: int(v) for k, v in q.items()}
 
 def quality_report(con):
-    """Rows before/after cleaning with a reason for each removal rule (reasons can overlap)."""
+    """How many rows each cleaning rule removed (rules can overlap)."""
     try:
         return {k: int(v) for k, v in con.execute("SELECT k, v FROM quality_kv").fetchall()}
     except Exception:
         return _quality_counts(con)
 
 def column_profile(con):
-    """Missing percentage and basic statistics for every raw column, saved before cleaning."""
+    """Missing % and basic stats per raw column, taken before cleaning."""
     return con.execute("""SELECT column_name, column_type, null_percentage AS missing_pct,
         approx_unique, min, max, avg, std FROM raw_profile""").fetchdf()
 
@@ -209,7 +209,7 @@ SYNONYMS = {"revenue/income/money made":"total_amount","ride time/how long":"dur
  "generous passengers":"tip_amount/fare_amount with payment_label='Credit card'"}
 
 def schema_dict(con):
-    """Column name/type/nulls/uniques/samples/description for the LLM prompt and report."""
+    """Column info for the LLM prompt and the report."""
     cols = con.execute("DESCRIBE SELECT * FROM trips").fetchdf()
     out = []
     for _, r in cols.iterrows():
@@ -229,11 +229,11 @@ ALLOWED_GROUP = {"pickup_borough","dropoff_borough","pickup_zone","dropoff_zone"
 ALLOWED_METRIC = {"total_amount","fare_amount","tip_amount","duration_min","trip_distance","speed_mph","fare_per_mile"}
 
 def aggregate(con, group_by, metrics=("total_amount",)):
-    """Count/sum/mean/min/max of metrics grouped by one allowed column. Returns (df, seconds)."""
+    """Group-by aggregates for one allowed column. Returns (df, seconds)."""
     return filtered_aggregate(con, {}, group_by, metrics)
 
 def filtered_aggregate(con, filters, group_by, metrics=("total_amount",)):
-    """aggregate() plus category/range filters, all parameterised (no string-built values)."""
+    """aggregate() with filters. Parameters only, no string-built values."""
     if group_by not in ALLOWED_GROUP: raise ValueError(f"group_by not allowed: {group_by}")
     bad = [m for m in metrics if m not in ALLOWED_METRIC]
     if bad: raise ValueError(f"metrics not allowed: {bad}")
