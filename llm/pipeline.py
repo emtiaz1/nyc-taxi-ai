@@ -1,7 +1,8 @@
 """Question flow: write SQL, check + run it, then explain the result.
 
-Groq is the primary LLM (fast SQL generation, enough for this task); Gemini is
-the fallback when Groq fails or returns unusable JSON; rule-based demo last.
+Gemini Flash-Lite is the primary LLM (most free requests a day: 500). If it fails
+or its limit is used up, Groq answers, then a second Groq model. Rule-based
+demo only when there is no key at all.
 """
 import json, os, re, threading, time
 import pandas as pd
@@ -54,9 +55,9 @@ def _gemini(prompt, user):
     """Ask Gemini once. Empty/short reply -> LLMError."""
     key = _key("GEMINI_API_KEY")
     if not key: raise LLMError("no Gemini key")
-    model = _key("GEMINI_MODEL") or "gemini-3.8-flash"
+    model = _key("GEMINI_MODEL") or "gemini-3.5-flash-lite"   # far more free requests a day than Flash
     r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        headers={"x-goog-api-key": key}, timeout=60,
+        headers={"x-goog-api-key": key}, timeout=20,   # stuck? move on to Groq soon
         json={"system_instruction": {"parts": [{"text": prompt}]},
               "contents": [{"parts": [{"text": user}]}],
               "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}})
@@ -65,18 +66,31 @@ def _gemini(prompt, user):
     text = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []))
     return _checked(text, cand.get("finishReason", ""))
 
-def _groq(prompt, user):
+def _groq(prompt, user, model=None):
     """Ask Groq once. Same deal as Gemini above."""
     key = _key("GROQ_API_KEY")
     if not key: raise LLMError("no Groq key")
+    model = model or _key("GROQ_MODEL") or "openai/gpt-oss-120b"
+    # Qwen can think out loud; hide that, we only want the JSON.
+    extra = {"reasoning_format": "hidden"} if model.startswith("qwen/") else {}
     r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=60,
         headers={"Authorization": f"Bearer {key}"},
-        json={"model": _key("GROQ_MODEL") or "openai/gpt-oss-120b", "temperature": 0.1,
+        json={"model": model, "temperature": 0.1, **extra,
               "response_format": {"type": "json_object"},
               "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": user}]})
     r.raise_for_status()
     choice = r.json()["choices"][0]
     return _checked(choice["message"].get("content"), choice.get("finish_reason", ""))
+
+def _groq2(prompt, user):
+    """Second Groq model, same key. Groq lists limits per model."""
+    return _groq(prompt, user, _key("GROQ_MODEL_2") or "qwen/qwen3.8-27b")
+
+def _providers():
+    """Who gets asked, in order."""
+    return (("Gemini", _gemini), ("Groq", _groq), ("Groq (second model)", _groq2))
+
+PROVIDERS = ("Gemini", "Groq", "Groq (second model)")
 
 def _checked(text, finish_reason):
     """'length' / 'MAX_TOKENS' finish reason = reply got cut off."""
@@ -92,13 +106,15 @@ def _reason(e):
     if isinstance(e, requests.HTTPError): return f"HTTP {e.response.status_code}"
     return str(e) if isinstance(e, LLMError) else type(e).__name__
 
-def _llm(prompt, user):
-    """Groq first, it is fast. Gemini only if Groq fails.
+def _llm(prompt, user, only=None):
+    """Gemini first. The others only if it fails. only="Gemini" asks
+    just that one, so a benchmark never mixes models.
 
-    Returns (parsed JSON dict, provider) or raises LLMError with both reasons.
+    Returns (parsed JSON dict, provider) or raises LLMError with every reason.
     """
     reasons = []
-    for name, call in (("Groq", _groq), ("Gemini (backup)", _gemini)):
+    for name, call in _providers():
+        if only and name != only: continue
         try:
             found = re.search(r"\{.*\}", call(prompt, user), re.S)
             if not found: raise LLMError("reply was not JSON")
@@ -204,7 +220,7 @@ def _readable(df):
     d = day_names(df)
     return d.round({c: 4 for c in d.select_dtypes("float")})
 
-def _explain(question, df, lang=None):
+def _explain(question, df, lang=None, only=None):
     lang = lang or detect_language(question)
     """Last step: turn the result into a readable answer + caption."""
     if len(df) == 0:
@@ -217,7 +233,7 @@ def _explain(question, df, lang=None):
                         "comparison or pattern. Use only the numbers given and do not guess causes. Show at most 2 decimals. "
                         "If a number looks impossible (for example a very large cost per mile), say so instead of presenting it as fact. " + LANG_RULE[lang] + " "
                         'Output JSON {"answer": "...", "caption": "one sentence saying what a chart of this shows"}',
-                        f"Question: {question}\nRows: {len(df)}\nResult:\n{_readable(df.head(40)).to_csv(index=False)}")
+                        f"Question: {question}\nRows: {len(df)}\nResult:\n{_readable(df.head(40)).to_csv(index=False)}", only)
             if d.get("answer"): return d["answer"], d.get("caption", ""), ""
             note = "LLM explanation was empty; showing plain numbers."
         except LLMError as e:
@@ -236,8 +252,9 @@ def narrate(task, data_text, lang='en'):
     if not d.get("answer"): raise LLMError("empty explanation")
     return d["answer"], provider
 
-def ask(con, schema, question, memory=None, filters_text=""):
-    """Whole flow in one call. Returns sql, df, answer, provider, timing etc."""
+def ask(con, schema, question, memory=None, filters_text="", explain=True, only=None):
+    """Whole flow in one call. Returns sql, df, answer, provider, timing etc.
+    explain=False skips the written answer, for tests that only need the SQL."""
     t0 = time.time()
     lang = detect_language(question)
     out = {"question": question, "sql": None, "df": None, "answer": "", "caption": "", "note": "",
@@ -252,7 +269,7 @@ def ask(con, schema, question, memory=None, filters_text=""):
     live = has_key()
     if live:
         # With a key, failures are shown as-is. No quietly swapping in a canned answer.
-        try: d, out["provider"] = _llm(prompt, user)
+        try: d, out["provider"] = _llm(prompt, user, only)
         except LLMError as e:
             return done(provider="none", error=str(e), answer=f"The LLM could not answer: {e}. Please try again.")
         sql, unanswerable, out["metric"] = d.get("sql"), d.get("unanswerable"), d.get("main_metric")
@@ -268,11 +285,11 @@ def ask(con, schema, question, memory=None, filters_text=""):
             return done(sql=sql, error=error, answer=f"Query failed after {out['retries']} retry: {error}")
         out["retries"] = 1
         try:
-            d, out["provider"] = _llm(prompt, user + f"\nYour SQL failed: {sql}\nError: {error}\nReturn corrected JSON.")
+            d, out["provider"] = _llm(prompt, user + f"\nYour SQL failed: {sql}\nError: {error}\nReturn corrected JSON.", only)
             sql, out["metric"] = d.get("sql"), d.get("main_metric")
         except LLMError as e:
             return done(sql=sql, error=f"{error}; retry failed: {e}", answer=f"Query failed: {error}. The retry also failed: {e}.")
-    answer, caption, note = _explain(question, df, lang)
+    answer, caption, note = _explain(question, df, lang, only) if explain else ("", "", "")
     if memory is not None:
         memory.add(question, sql, f"{len(df)} rows; first rows {df.head(3).to_dict('records')}")
     return done(sql=sql, df=df, answer=answer, caption=caption, note=note)
