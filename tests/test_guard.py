@@ -1,4 +1,4 @@
-"""Attack tests for the SQL guard (at least 10)."""
+"""Try to break the SQL guard, 10+ ways."""
 import pytest
 from llm.guard import validate_sql, GuardError
 

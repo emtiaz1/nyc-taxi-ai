@@ -1,4 +1,4 @@
-"""Shapefile conversion test on a tiny made-up zone in the TLC coordinate system."""
+"""Shapefile conversion, tested on one tiny made-up zone."""
 import json, zipfile
 import pandas as pd, shapefile
 from pyproj import Transformer

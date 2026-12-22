@@ -1,4 +1,4 @@
-"""Pipeline tests with simulated LLM replies (no network). Live quality is measured by benchmark/run.py."""
+"""Pipeline tests with fake LLM replies, no network needed."""
 import json, time
 import pandas as pd, pytest
 from data_layer.core import connect, make_sample, quality_report, schema_dict
@@ -13,7 +13,7 @@ def db():
     con = connect(trip, zone); return con, schema_dict(con)
 
 def play(monkeypatch, replies, key="GROQ_API_KEY"):
-    """Replace the Groq (primary) call with a list of prepared replies."""
+    """Swap the Groq call for canned replies."""
     monkeypatch.setenv(key, "test"); monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     seen, it = [], iter(replies)
     def call(prompt, user):
