@@ -120,10 +120,13 @@ def zone_geojson():
     except Exception as e:
         print(f"zone map unavailable: {e}"); return None
 
-CLEAN_WHERE = """tpep_pickup_datetime >= TIMESTAMP '2026-10-01' AND tpep_pickup_datetime < TIMESTAMP '2026-11-01'
- AND epoch(tpep_dropoff_datetime - tpep_pickup_datetime)/60.0 > 0
- AND epoch(tpep_dropoff_datetime - tpep_pickup_datetime)/60.0 <= 180
- AND fare_amount >= 0 AND total_amount >= 0 AND trip_distance > 0"""
+# Under 1 minute or 0.1 mile is a meter error, not a ride. Those rows gave
+# "$10,000 per mile" trips that wrecked every per-mile average.
+MIN_MINUTES, MAX_MINUTES, MIN_MILES = 1, 180, 0.1
+CLEAN_WHERE = f"""tpep_pickup_datetime >= TIMESTAMP '2026-10-01' AND tpep_pickup_datetime < TIMESTAMP '2026-11-01'
+ AND epoch(tpep_dropoff_datetime - tpep_pickup_datetime)/60.0 >= {MIN_MINUTES}
+ AND epoch(tpep_dropoff_datetime - tpep_pickup_datetime)/60.0 <= {MAX_MINUTES}
+ AND fare_amount >= 0 AND total_amount >= 0 AND trip_distance >= {MIN_MILES}"""
 
 def connect(trip_path=None, zone_path=None):
     """Open DuckDB with raw/zones/cleaned views, then lock external access."""
@@ -171,10 +174,10 @@ def connect(trip_path=None, zone_path=None):
 def _quality_counts(con):
     q = con.execute(f"""SELECT count(*) raw,
       count(*) FILTER (WHERE tpep_pickup_datetime < TIMESTAMP '2026-10-01' OR tpep_pickup_datetime >= TIMESTAMP '2026-11-01') outside_oct,
-      count(*) FILTER (WHERE epoch(tpep_dropoff_datetime-tpep_pickup_datetime)/60.0 <= 0
-                         OR epoch(tpep_dropoff_datetime-tpep_pickup_datetime)/60.0 > 180) bad_duration,
+      count(*) FILTER (WHERE epoch(tpep_dropoff_datetime-tpep_pickup_datetime)/60.0 < {MIN_MINUTES}
+                         OR epoch(tpep_dropoff_datetime-tpep_pickup_datetime)/60.0 > {MAX_MINUTES}) bad_duration,
       count(*) FILTER (WHERE fare_amount < 0 OR total_amount < 0) negative_money,
-      count(*) FILTER (WHERE trip_distance <= 0) bad_distance,
+      count(*) FILTER (WHERE trip_distance < {MIN_MILES}) bad_distance,
       count(*) FILTER (WHERE passenger_count IS NULL) missing_passengers
       FROM raw_trips""").fetchdf().iloc[0].to_dict()
     q["clean"] = con.execute("SELECT count(*) FROM trips").fetchone()[0]
@@ -203,9 +206,10 @@ DESCRIPTIONS = {
  "total_amount":"Total charged to passenger in USD (revenue)","fare_amount":"Meter fare in USD","tip_amount":"Card tip only; cash tips are not recorded",
  "pickup_zone":"Pickup taxi zone name","pickup_borough":"Pickup borough","dropoff_zone":"Drop-off taxi zone name",
  "payment_label":"Payment method in words","pickup_hour":"Hour of day 0-23","weekday":"0=Monday ... 6=Sunday",
- "passenger_count":"Number of passengers","speed_mph":"Average speed","fare_per_mile":"Total amount per mile"}
+ "passenger_count":"Number of passengers","speed_mph":"Average speed","fare_per_mile":"Total amount per mile of ONE trip; for a group use sum(total_amount)/sum(trip_distance)"}
 SYNONYMS = {"revenue/income/money made":"total_amount","ride time/how long":"duration_min",
- "area/neighborhood":"pickup_zone","rush hour":"weekday<5 AND pickup_hour IN (7,8,16,17,18)",
+ "area/neighborhood":"pickup_zone",
+ "cost per mile/expensive per mile":"sum(total_amount)/sum(trip_distance)","rush hour":"weekday<5 AND pickup_hour IN (7,8,16,17,18)",
  "generous passengers":"tip_amount/fare_amount with payment_label='Credit card'"}
 
 def schema_dict(con):
@@ -221,6 +225,8 @@ def schema_dict(con):
                     "description": DESCRIPTIONS.get(c, "")})
     return {"table": "trips", "columns": out, "synonyms": SYNONYMS,
             "rules": ["tip_amount covers card tips only: filter payment_label='Credit card' for tip analysis",
+                      "cost or fare per mile of a group is sum(total_amount)/sum(trip_distance), never avg(fare_per_mile)",
+                      "October 2026 has five Thursdays, Fridays and Saturdays but four of each other weekday: compare weekdays with trips per day, count(*)/count(DISTINCT pickup_date)",
                       "October 2026 yellow taxi trips, already cleaned",
                       "zone IDs joined to zone names; there are no GPS coordinates"]}
 
