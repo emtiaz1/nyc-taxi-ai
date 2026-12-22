@@ -1,0 +1,70 @@
+[
+ {
+  "question": "How much money did cabs make each day?",
+  "must_use": [
+   "total_amount",
+   "pickup_date"
+  ]
+ },
+ {
+  "question": "What was the income from Queens?",
+  "must_use": [
+   "total_amount",
+   "pickup_borough"
+  ]
+ },
+ {
+  "question": "Which neighborhood is busiest?",
+  "must_use": [
+   "pickup_zone"
+  ]
+ },
+ {
+  "question": "How long does a ride usually take?",
+  "must_use": [
+   "duration_min"
+  ]
+ },
+ {
+  "question": "Are people more generous at night?",
+  "must_use": [
+   "tip_amount",
+   "payment_label",
+   "pickup_hour"
+  ]
+ },
+ {
+  "question": "How far do passengers travel on Sundays?",
+  "must_use": [
+   "trip_distance",
+   "weekday"
+  ]
+ },
+ {
+  "question": "Do people pay with cash or card more often?",
+  "must_use": [
+   "payment_label"
+  ]
+ },
+ {
+  "question": "When does traffic move slowest?",
+  "must_use": [
+   "speed_mph",
+   "pickup_hour"
+  ]
+ },
+ {
+  "question": "Where do airport passengers from JFK go?",
+  "must_use": [
+   "pickup_zone",
+   "dropoff_zone"
+  ]
+ },
+ {
+  "question": "Is rush hour more expensive?",
+  "must_use": [
+   "pickup_hour",
+   "total_amount|fare_amount"
+  ]
+ }
+]

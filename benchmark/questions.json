@@ -1,0 +1,12 @@
+[
+ {"id":1,"type":"simple","question":"How many trips were there in total?","gold_sql":"SELECT count(*) AS trips FROM trips"},
+ {"id":2,"type":"simple","question":"What was the total revenue by borough?","gold_sql":"SELECT pickup_borough, sum(total_amount) AS revenue FROM trips GROUP BY pickup_borough ORDER BY revenue DESC"},
+ {"id":3,"type":"simple","question":"Which borough has the longest trips on average?","gold_sql":"SELECT pickup_borough, avg(duration_min) AS avg_duration_min FROM trips GROUP BY pickup_borough ORDER BY avg_duration_min DESC"},
+ {"id":4,"type":"filtered","question":"What is the average tip rate by borough for card payments?","gold_sql":"SELECT pickup_borough, avg(tip_amount/NULLIF(fare_amount,0)) AS tip_rate FROM trips WHERE payment_label='Credit card' GROUP BY pickup_borough ORDER BY tip_rate DESC"},
+ {"id":5,"type":"filtered","question":"How many trips happened in rush hour by hour?","gold_sql":"SELECT pickup_hour, count(*) AS trips FROM trips WHERE weekday < 5 AND pickup_hour IN (7,8,16,17,18) GROUP BY pickup_hour ORDER BY pickup_hour"},
+ {"id":6,"type":"filtered","question":"Compare weekday and weekend trips","gold_sql":"SELECT is_weekend, count(*) AS trips FROM trips GROUP BY is_weekend ORDER BY is_weekend"},
+ {"id":7,"type":"time/ranking","question":"Show daily revenue","gold_sql":"SELECT pickup_date, sum(total_amount) AS revenue FROM trips GROUP BY pickup_date ORDER BY pickup_date"},
+ {"id":8,"type":"time/ranking","question":"What are the top pickup zones?","gold_sql":"SELECT pickup_zone, count(*) AS trips FROM trips GROUP BY pickup_zone ORDER BY trips DESC LIMIT 15"},
+ {"id":9,"type":"follow-up","question":"Show that by hour","gold_sql":"SELECT pickup_hour, count(*) AS trips FROM trips GROUP BY pickup_hour ORDER BY pickup_hour"},
+ {"id":10,"type":"unanswerable","question":"What was the weather during the trips?","gold_sql":null}
+]
