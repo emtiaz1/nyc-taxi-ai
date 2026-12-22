@@ -196,6 +196,20 @@ def quality_report(con):
     except Exception:
         return _quality_counts(con)
 
+def outlier_check(con):
+    """Are the IQR outliers errors or real long trips? One row per rule, plus all trips."""
+    airport = "(pickup_zone ILIKE '%airport%' OR dropoff_zone ILIKE '%airport%')"
+    facts = f"""count(*) AS trips, round(100*avg(CASE WHEN {airport} THEN 1 ELSE 0 END), 1) AS airport_pct,
+        round(100*avg(CASE WHEN speed_mph BETWEEN 1 AND 70 THEN 1 ELSE 0 END), 1) AS possible_speed_pct,
+        round(median(trip_distance), 2) AS median_miles, round(median(duration_min), 1) AS median_minutes,
+        round(100*sum(total_amount)/(SELECT sum(total_amount) FROM trips), 1) AS revenue_pct"""
+    parts = [f"SELECT 'All trips' AS trip_group, {facts} FROM trips"]
+    for col, name in (("fare_amount", "Fare outliers"), ("trip_distance", "Distance outliers"), ("duration_min", "Duration outliers")):
+        q1, q3 = con.execute(f"SELECT quantile_cont({col},0.25), quantile_cont({col},0.75) FROM trips").fetchone()
+        low, high = float(q1 - 1.5*(q3 - q1)), float(q3 + 1.5*(q3 - q1))
+        parts.append(f"SELECT '{name}', {facts} FROM trips WHERE {col} < {low} OR {col} > {high}")
+    return con.execute(" UNION ALL ".join(parts)).fetchdf()
+
 def column_profile(con):
     """Missing % and basic stats per raw column, taken before cleaning."""
     return con.execute("""SELECT column_name, column_type, null_percentage AS missing_pct,
