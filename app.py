@@ -11,10 +11,10 @@ import plotly.express as px
 import streamlit as st
 
 from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, zone_geojson
-from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS, PROVIDERS
+from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS, PROVIDERS, model_name
 from viz.charts import (dual_axis_line, zone_map, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
                         stacked_bar, choose_chart, chart_columns, chart_frame, day_names, auto_chart, label, set_theme)
-from reports.export import make_pdf, make_docx, make_xlsx, result_chart, _chart_png
+from reports.export import make_pdf, make_docx, make_xlsx, make_eval_pdf, result_chart, _chart_png
 from features import (fare_estimate, fare_line_sql, per_day, short_number, peak_cell, charts_zip, ab_compare, whatif_simulator,
                       zone_recommendations, DAYS, DAYS_BN,
                       AnswerCache, answer_cache_key, is_followup)
@@ -47,6 +47,15 @@ st.markdown(f"""<style>
  border-top:3px solid var(--yellow);border-radius:14px;padding:14px 16px}}
 [data-testid="stMetricValue"]{{color:var(--metric)}}
 [data-testid="stMetricLabel"],[data-testid="stCaptionContainer"]{{color:var(--muted)}}
+/* Card names and changes wrap to a second line, never cut with "..." */
+[data-testid="stMetricLabel"],[data-testid="stMetricLabel"] *,[data-testid="stMetricDelta"],[data-testid="stMetricDelta"] *
+{{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}}
+[data-testid="stMetricValue"]{{font-size:clamp(1.3rem,2.3vw,2.25rem)}}
+/* The help text opens from anywhere on the card, not only from the "?" */
+[data-testid="stMetric"]{{position:relative}}
+[data-testid="stMetric"] *:has([data-testid="stTooltipHoverTarget"]),[data-testid="stMetric"] [data-testid="stTooltipHoverTarget"]{{position:static!important}}
+[data-testid="stMetric"] [data-testid="stTooltipHoverTarget"]::after{{content:"";position:absolute;inset:0}}
+[data-testid="stMetricChart"]{{position:relative;z-index:1}}
 section[data-testid="stSidebar"]{{background:var(--sidebar)}}
 section[data-testid="stSidebar"] *{{color:var(--text)}}
 .stTabs [data-baseweb="tab"]{{font-weight:600;color:var(--muted)}}
@@ -184,13 +193,21 @@ with tab_over:
     half = max(1, len(daily)//2)
     def delta(col):
         a, b = daily[col].iloc[:half].mean(), daily[col].iloc[half:].mean()
-        return f"{100*(b-a)/a:+.1f}% vs first half" if a else None
+        return f"{100*(b-a)/a:+.1f}% " + ("vs first half" if lang == "en" else "প্রথম অর্ধেকের তুলনায়") if a else None
     c = st.columns(5)
-    c[0].metric(":material/directions_car: " + L["trips"], short_number(kpis["trips"]), delta("trips"), chart_data=daily["trips"].tolist(), chart_type="area")
-    c[1].metric(":material/payments: " + L["revenue"], f"{kpis['revenue']/1e6:,.1f}M" if kpis["revenue"] >= 1e6 else f"{kpis['revenue']:,.0f}")
-    c[2].metric(":material/schedule: " + L["duration"], f"{kpis['avg_duration_min']:.1f}")
-    c[3].metric(":material/receipt_long: " + L["fare"], f"{kpis['avg_fare']:.2f}", delta("avg_fare"), chart_data=daily["avg_fare"].tolist(), chart_type="line")
-    c[4].metric(":material/route: " + L["distance"], f"{kpis['avg_distance']:.2f}")
+    # Hover text: the full name, the exact number and what it means.
+    tip = (dict(trips=f"Trips: {int(kpis['trips']):,} trips match the filters.", revenue=f"Revenue: USD {kpis['revenue']:,.0f}, everything passengers paid, tips and tolls included.",
+                duration=f"Average duration: {kpis['avg_duration_min']:.2f} minutes from pickup to drop-off.", fare=f"Average fare: USD {kpis['avg_fare']:.2f} on the meter, without tips, tolls or fees.",
+                distance=f"Average distance: {kpis['avg_distance']:.2f} miles per trip.") if lang == "en" else
+           dict(trips=f"ট্রিপ: ফিল্টারে মোট {int(kpis['trips']):,}টি ট্রিপ।", revenue=f"আয়: USD {kpis['revenue']:,.0f}, tip ও toll সহ যাত্রীরা মোট যা দিয়েছেন।",
+                duration=f"গড় সময়: pickup থেকে drop-off পর্যন্ত {kpis['avg_duration_min']:.2f} মিনিট।", fare=f"গড় ভাড়া: মিটারে USD {kpis['avg_fare']:.2f}, tip, toll ও ফি ছাড়া।",
+                distance=f"গড় দূরত্ব: প্রতি ট্রিপে {kpis['avg_distance']:.2f} মাইল।"))
+    change = " The change compares the second half of the chosen dates with the first half." if lang == "en" else " শতাংশটি বাছাই করা তারিখের শেষ অর্ধেকের সঙ্গে প্রথম অর্ধেকের তুলনা।"
+    c[0].metric(":material/directions_car: " + L["trips"], short_number(kpis["trips"]), delta("trips"), chart_data=daily["trips"].tolist(), chart_type="area", help=tip["trips"] + change)
+    c[1].metric(":material/payments: " + L["revenue"], short_number(kpis["revenue"]), help=tip["revenue"])
+    c[2].metric(":material/schedule: " + L["duration"], f"{kpis['avg_duration_min']:.1f}", help=tip["duration"])
+    c[3].metric(":material/receipt_long: " + L["fare"], f"{kpis['avg_fare']:.2f}", delta("avg_fare"), chart_data=daily["avg_fare"].tolist(), chart_type="line", help=tip["fare"] + change)
+    c[4].metric(":material/route: " + L["distance"], f"{kpis['avg_distance']:.2f}", help=tip["distance"])
     st.caption("✓ Verified: KPIs and deltas computed live from DuckDB on the filtered trips." if lang=="en"
                else "✓ যাচাই করা: KPI ও delta ফিল্টার করা ট্রিপ থেকে DuckDB-তে live হিসাব করা।")
     section(st, "Data quality card", "quality")
@@ -444,7 +461,7 @@ with tab_ai:
     if st.query_params.get("eval") == "1":
         section(st, "Evaluation", "model")
         st.caption("10 benchmark questions and 10 phrasings, about 30 AI requests. Model errors, query speed and data quality are measured without AI. "
-                   "Takes about 5 minutes. Download the ZIP and put the files in the repo.")
+                   "Takes about 5 to 10 minutes. The PDF is for reading and the report.")
         tested = st.selectbox("Model to test (one per run)", PROVIDERS)
         if st.button("Run evaluation", disabled=not has_key()):
             from benchmark.run import run as run_benchmark, run_phrasings, RateLimited
@@ -464,17 +481,20 @@ with tab_ai:
                                        "n_test": fitted["n_test"], "split": "train Oct 1-20, test Oct 26-31 (time split, one seed)"},
                         "anomaly": anomalies(base.cursor())[3], "benchmark": b, "phrasings": p}
                 text = lambda x: json.dumps(x, indent=1, default=str, ensure_ascii=False)
-                st.session_state.evaluation = (b, p, results_zip({"results.json": text(full), "benchmark/results/results.json": text(b), "benchmark/results/phrasings.json": text(p),
+                st.session_state.evaluation = (b, p, make_eval_pdf(full, model_name(tested)), results_zip({"results.json": text(full), "benchmark/results/results.json": text(b), "benchmark/results/phrasings.json": text(p),
                     "quality.json": text({**quality, "is_sample": is_sample}), "schema.json": text(schema)}))
                 note.empty()
             except RateLimited as e: note.error(str(e))
         if "evaluation" in st.session_state:
-            b, p, packed = st.session_state.evaluation
+            b, p, report, packed = st.session_state.evaluation
             st.write(f"{b['tested_provider']}: {sum(x['correct'] for x in b['results'])}/{b['n']} questions correct, {sum(x['ok'] for x in p)}/{len(p)} phrasings used the right columns. "
                      + ("Every answer came from the AI model." if b["llm_benchmark"] else "NOT a valid benchmark: some answers did not come from an AI model."))
             st.dataframe(pd.DataFrame(b["results"])[["id", "type", "question", "correct", "provider", "retries", "seconds", "format_ok", "sql"]], width="stretch", hide_index=True)
             st.dataframe(pd.DataFrame(p)[["question", "must_use", "ok", "missing", "sql"]], width="stretch", hide_index=True)
-            st.download_button("Download result files (ZIP)", packed, "evaluation_results.zip", "application/zip")
+            st.download_button("Download results (PDF)", report, "evaluation_results.pdf", "application/pdf", type="primary")
+            with st.expander("Files for the code repository (team only)"):
+                st.caption("The Predict tab reads these. Users do not need them.")
+                st.download_button("Download code files (ZIP)", packed, "evaluation_files.zip", "application/zip")
 
 with tab_pred:
     st.write("Trip-time prediction from pickup-known inputs only. Meter distance, fare and drop-off time "

@@ -16,3 +16,4 @@ pytest==9.2.0
 qrcode==8.3.1
 openpyxl==3.1.5
 pypdf==7.4.2
+uharfbuzz==0.57.0
