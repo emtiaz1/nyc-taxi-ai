@@ -1,4 +1,5 @@
-"""Run the 10-question benchmark: answer correct when result matches checked gold SQL."""
+"""Run the 15-question benchmark (10 English, 5 Bangla) and the 10 phrasings.
+An answer is correct when its result matches the checked gold SQL."""
 import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
@@ -24,14 +25,23 @@ def _same(x, y):
     text = lambda s: sorted(str(v)[:10] if "-" in str(v)[:10] and str(v)[:4].isdigit() else str(v) for v in s)
     return text(x) == text(y)
 
-def run(con=None):
+def _follow_up_memory(con):
+    """One real earlier turn, so 'show that by hour' has a clear meaning."""
+    sql = "SELECT count(*) AS trips FROM trips"
+    mem = Memory(); mem.add("How many trips were there in total?", sql, str(con.execute(sql).fetchdf().to_dict("records")))
+    return mem
+
+def run(con=None, pause=0, progress=print):
+    """pause = seconds between questions, for free-tier rate limits."""
     if con is None:
         trip, zone, _ = ensure_data(); con = connect(trip, zone)
     schema = schema_dict(con)
-    qs = json.load(open(os.path.join(os.path.dirname(__file__), "questions.json")))
-    mem = Memory(); mem.add("Which borough has the longest trips?", "SELECT ...", "seed for follow-up")
+    qs = json.load(open(os.path.join(os.path.dirname(__file__), "questions.json"), encoding="utf-8"))
     results = []
-    for q in qs:
+    for i, q in enumerate(qs):
+        if i and pause: time.sleep(pause)
+        # Every question starts clean; only the follow-up gets an earlier turn.
+        mem = _follow_up_memory(con) if q["type"] == "follow-up" else Memory()
         t0 = time.time(); r = ask(con, schema, q["question"], mem)
         gold = con.execute(q["gold_sql"]).fetchdf() if q["gold_sql"] else None
         ok = _match(gold, r["df"]) if q["gold_sql"] else (r["df"] is None and r["error"] is None)
@@ -41,7 +51,7 @@ def run(con=None):
             "answer": r["answer"], "error": r["error"],
             "format_ok": bool(r["answer"]) and r["error"] is None and not r["note"],
             "completeness_1_to_5": None})   # a team member reads the answer and fills this in
-        print(q["id"], "OK" if ok else "WRONG", q["question"])
+        progress(f"Benchmark {q['id']}/{len(qs)} {'OK' if ok else 'WRONG'}: {q['question']}")
     acc = sum(x["correct"] for x in results)/len(results)
     llm_run = all(x["provider"] in ("Groq", "Gemini (backup)") for x in results)
     if not llm_run: print("NOT AN LLM BENCHMARK: at least one answer did not come from an LLM. Do not report it as LLM accuracy.")
@@ -50,20 +60,21 @@ def run(con=None):
     json.dump(out, open(os.path.join(os.path.dirname(__file__), "results", "results.json"), "w"), indent=1)
     print(f"Accuracy {acc:.0%} ({sum(x['correct'] for x in results)}/{len(results)})")
     return out
-def run_phrasings(con=None):
+def run_phrasings(con=None, pause=0, progress=print):
     """Task B1: does the LLM map informal wording to the right columns? Needs an LLM key."""
     if not has_key(): print("Phrasing test skipped: no LLM key."); return None
     if con is None:
         trip, zone, _ = ensure_data(); con = connect(trip, zone)
     here, schema, rows = os.path.dirname(os.path.abspath(__file__)), schema_dict(con), []
-    for p in json.load(open(os.path.join(here, "phrasings.json"))):
+    for i, p in enumerate(json.load(open(os.path.join(here, "phrasings.json"), encoding="utf-8"))):
+        if i and pause: time.sleep(pause)
         r = ask(con, schema, p["question"]); sql = (r["sql"] or "").lower()
         missing = [c for c in p["must_use"] if not any(x in sql for x in c.split("|"))]
         rows.append({**p, "ok": not missing and r["error"] is None, "missing": missing, "sql": r["sql"], "provider": r["provider"]})
-        print("OK" if rows[-1]["ok"] else f"MISSING {missing}", p["question"])
+        progress(f"Phrasing {i+1} {'OK' if rows[-1]['ok'] else 'MISSING ' + str(missing)}: {p['question']}")
     json.dump(rows, open(os.path.join(here, "results", "phrasings.json"), "w"), indent=1)
     print(f"Columns identified: {sum(x['ok'] for x in rows)}/{len(rows)}")
     return rows
 
 if __name__ == "__main__":
-    run(); run_phrasings()
+    run(pause=8); run_phrasings(pause=8)

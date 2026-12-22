@@ -44,7 +44,7 @@
  {
   "id": 8,
   "type": "time/ranking",
-  "question": "What are the top pickup zones?",
+  "question": "What are the top 15 pickup zones by number of trips?",
   "gold_sql": "SELECT pickup_zone, count(*) AS trips FROM trips GROUP BY pickup_zone ORDER BY trips DESC LIMIT 15"
  },
  {
