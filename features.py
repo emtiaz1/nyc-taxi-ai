@@ -4,28 +4,50 @@ import io, zipfile
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 DAYS_BN = ["সোম", "মঙ্গল", "বুধ", "বৃহঃ", "শুক্র", "শনি", "রবি"]
 
-def fare_estimate(distance_mi, per_mile, base_fare=3.0, hour=None, passengers=1):
-    """Rough fare guess using the average $/mile in the data.
+def fare_estimate(distance_mi, per_mile, base_fare=3.0, error=None):
+    """Fare = base + rate x miles. Both numbers come from a line fitted to
+    real trips (see fare_line_sql), so the base fare is counted once.
 
-    Returns dict(estimate, low, high, per_mile). Rush hours (7-9, 16-19 on
-    weekdays is unknown here, so hour alone) add a 15% congestion uplift,
-    matching the higher totals seen in peak data. Range is +/-20%.
+    Range is +/- the usual error of that line, or 20% if it is not given.
+    Returns dict(estimate, low, high, per_mile, base).
     """
     if distance_mi <= 0:
         raise ValueError("distance must be positive")
     est = base_fare + per_mile * distance_mi
-    if hour is not None and (7 <= hour <= 9 or 16 <= hour <= 19):
-        est *= 1.15
-    return {"estimate": round(est, 2), "low": round(est * 0.8, 2),
-            "high": round(est * 1.2, 2), "per_mile": round(per_mile, 2)}
+    gap = est * 0.2 if error is None else error
+    return {"estimate": round(est, 2), "low": round(max(0.0, est - gap), 2),
+            "high": round(est + gap, 2), "per_mile": round(per_mile, 2), "base": round(base_fare, 2)}
+
+def fare_line_sql(where):
+    """Fit fare against miles on standard-rate trips. JFK etc. are flat fares,
+    they would bend the line. The last two params are the hour range."""
+    return f"""SELECT count(*) AS n, regr_slope(fare_amount, trip_distance) AS per_mile,
+        regr_intercept(fare_amount, trip_distance) AS base,
+        stddev_pop(fare_amount) * sqrt(greatest(0, 1 - regr_r2(fare_amount, trip_distance))) AS error
+        FROM trips WHERE {where} AND rate_label = 'Standard'
+        AND trip_distance BETWEEN 0.5 AND 30 AND pickup_hour BETWEEN ? AND ?"""
+
+def per_day(heat, dates):
+    """Turn weekday x hour totals into an average per day. Some weekdays come
+    five times in a month and others four, so raw totals are not fair."""
+    import pandas as pd
+    days = pd.Series(pd.to_datetime(pd.Series(list(dates))).dt.day_of_week).value_counts()
+    out = heat.copy()
+    out["trips"] = out["trips"] / out["weekday"].map(days).fillna(1).clip(lower=1)
+    return out
+
+def short_number(n):
+    """4143210 -> 4.14M, so the KPI card does not cut it off."""
+    if n >= 1e6: return f"{n/1e6:,.2f}M"
+    return f"{n/1e3:,.1f}K" if n >= 1e5 else f"{n:,.0f}"
 
 def peak_cell(heat):
-    """Find the busiest weekday+hour combo."""
+    """Find the busiest weekday+hour combo. Give it per_day() numbers."""
     if heat is None or len(heat) == 0:
         return None
     row = heat.loc[heat["trips"].idxmax()]
     return {"weekday": int(row["weekday"]), "hour": int(row["pickup_hour"]),
-            "trips": int(row["trips"])}
+            "trips": int(round(row["trips"]))}
 
 def charts_zip(named_pngs):
     """Pack the chart PNGs into one ZIP."""

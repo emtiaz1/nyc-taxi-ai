@@ -14,3 +14,5 @@ pyshp==3.2.0
 pyproj==3.8.0
 pytest==9.2.0
 qrcode==8.3.1
+openpyxl==3.1.5
+pypdf==7.4.2
