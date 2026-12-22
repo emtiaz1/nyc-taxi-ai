@@ -1,10 +1,11 @@
-"""Run the 15-question benchmark (10 English, 5 Bangla) and the 10 phrasings.
+"""Benchmark: 10 questions and 10 informal phrasings, about 30 LLM requests.
+questions.json holds 15; run(ids=None) asks them all.
 An answer is correct when its result matches the checked gold SQL."""
 import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 from data_layer.core import ensure_data, connect, schema_dict
-from llm.pipeline import ask, has_key, Memory
+from llm.pipeline import ask, has_key, Memory, PROVIDERS
 
 def _match(gold, got):
     if gold is None: return got is None
@@ -31,18 +32,38 @@ def _follow_up_memory(con):
     mem = Memory(); mem.add("How many trips were there in total?", sql, str(con.execute(sql).fetchdf().to_dict("records")))
     return mem
 
-def run(con=None, pause=0, progress=print):
-    """pause = seconds between questions, for free-tier rate limits."""
+# Simple, filtered, time, ranking, follow-up, unanswerable and Bangla.
+REPORT_IDS = (2, 3, 4, 5, 6, 7, 8, 9, 10, 12)
+
+class RateLimited(RuntimeError):
+    """The model could not be reached (limit, key, network). No answer is not a
+    wrong answer, so stop instead of scoring it."""
+
+def _ask(*args, wait=60, tries=3, progress=print, **kw):
+    """ask(), but wait and try again when the model could not be reached."""
+    for i in range(tries):
+        r = ask(*args, **kw)
+        trouble = f"{r['error']} {r['note']}"
+        if "key" in trouble and "no G" in trouble: raise RateLimited(f"This model has no API key set ({r['error']}).")
+        if not any(t in trouble for t in ("HTTP 4", "HTTP 5", "timed out", "ConnectionError")): return r
+        if i < tries - 1:
+            progress(f"No reply from the model, waiting {wait} s ({i + 1} of {tries - 1})"); time.sleep(wait)
+    raise RateLimited(f"The model did not reply, probably its free limit is used up. Nothing was scored. Try later or pick another model. ({trouble.strip()})")
+
+def run(con=None, pause=0, progress=print, only="Gemini", ids=REPORT_IDS):
+    """pause = seconds between questions, for free-tier rate limits.
+    only = the one provider to test, so the score belongs to one model."""
     if con is None:
         trip, zone, _ = ensure_data(); con = connect(trip, zone)
     schema = schema_dict(con)
     qs = json.load(open(os.path.join(os.path.dirname(__file__), "questions.json"), encoding="utf-8"))
+    if ids: qs = [q for q in qs if q["id"] in ids]
     results = []
     for i, q in enumerate(qs):
         if i and pause: time.sleep(pause)
         # Every question starts clean; only the follow-up gets an earlier turn.
         mem = _follow_up_memory(con) if q["type"] == "follow-up" else Memory()
-        t0 = time.time(); r = ask(con, schema, q["question"], mem)
+        t0 = time.time(); r = _ask(con, schema, q["question"], mem, progress=progress, only=only)
         gold = con.execute(q["gold_sql"]).fetchdf() if q["gold_sql"] else None
         ok = _match(gold, r["df"]) if q["gold_sql"] else (r["df"] is None and r["error"] is None)
         results.append({"id": q["id"], "type": q["type"], "question": q["question"],
@@ -51,16 +72,16 @@ def run(con=None, pause=0, progress=print):
             "answer": r["answer"], "error": r["error"],
             "format_ok": bool(r["answer"]) and r["error"] is None and not r["note"],
             "completeness_1_to_5": None})   # a team member reads the answer and fills this in
-        progress(f"Benchmark {q['id']}/{len(qs)} {'OK' if ok else 'WRONG'}: {q['question']}")
+        progress(f"Benchmark {i + 1}/{len(qs)} {'OK' if ok else 'WRONG'}: {q['question']}")
     acc = sum(x["correct"] for x in results)/len(results)
-    llm_run = all(x["provider"] in ("Groq", "Gemini (backup)") for x in results)
+    llm_run = all(x["provider"] in PROVIDERS for x in results)
     if not llm_run: print("NOT AN LLM BENCHMARK: at least one answer did not come from an LLM. Do not report it as LLM accuracy.")
-    out = {"llm_benchmark": llm_run, "accuracy": acc, "n": len(results), "results": results}
+    out = {"llm_benchmark": llm_run, "tested_provider": only, "accuracy": acc, "n": len(results), "results": results}
     os.makedirs(os.path.join(os.path.dirname(__file__), "results"), exist_ok=True)
     json.dump(out, open(os.path.join(os.path.dirname(__file__), "results", "results.json"), "w"), indent=1)
     print(f"Accuracy {acc:.0%} ({sum(x['correct'] for x in results)}/{len(results)})")
     return out
-def run_phrasings(con=None, pause=0, progress=print):
+def run_phrasings(con=None, pause=0, progress=print, only="Gemini"):
     """Task B1: does the LLM map informal wording to the right columns? Needs an LLM key."""
     if not has_key(): print("Phrasing test skipped: no LLM key."); return None
     if con is None:
@@ -68,7 +89,7 @@ def run_phrasings(con=None, pause=0, progress=print):
     here, schema, rows = os.path.dirname(os.path.abspath(__file__)), schema_dict(con), []
     for i, p in enumerate(json.load(open(os.path.join(here, "phrasings.json"), encoding="utf-8"))):
         if i and pause: time.sleep(pause)
-        r = ask(con, schema, p["question"]); sql = (r["sql"] or "").lower()
+        r = _ask(con, schema, p["question"], progress=progress, explain=False, only=only); sql = (r["sql"] or "").lower()
         missing = [c for c in p["must_use"] if not any(x in sql for x in c.split("|"))]
         rows.append({**p, "ok": not missing and r["error"] is None, "missing": missing, "sql": r["sql"], "provider": r["provider"]})
         progress(f"Phrasing {i+1} {'OK' if rows[-1]['ok'] else 'MISSING ' + str(missing)}: {p['question']}")
@@ -77,4 +98,4 @@ def run_phrasings(con=None, pause=0, progress=print):
     return rows
 
 if __name__ == "__main__":
-    run(pause=8); run_phrasings(pause=8)
+    run(pause=8); run_phrasings(pause=5)
