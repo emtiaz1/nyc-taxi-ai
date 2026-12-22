@@ -5,10 +5,12 @@ import os
 HEADINGS = {
  "en": {"title": "NYC Taxi AI Analytics Platform", "kpis": "Key numbers", "quality": "Data quality",
         "daily": "Daily trips and average fare", "narrative": "Narrative", "ai": "AI Assistant answer",
-        "question": "Question", "by": "Answered by", "sql": "SQL"},
+        "question": "Question", "by": "Answered by", "sql": "SQL",
+        "scan": "Scan to open the live app"},
  "bn": {"title": "NYC ট্যাক্সি AI অ্যানালিটিক্স প্ল্যাটফর্ম", "kpis": "মূল সংখ্যা", "quality": "ডেটার মান",
         "daily": "দৈনিক ট্রিপ ও গড় ভাড়া", "narrative": "বিবরণ", "ai": "AI সহকারীর উত্তর",
-        "question": "প্রশ্ন", "by": "উত্তর দিয়েছে", "sql": "SQL"}}
+        "question": "প্রশ্ন", "by": "উত্তর দিয়েছে", "sql": "SQL",
+        "scan": "Live app খুলতে scan করুন"}}
 _FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "fonts")
 
 def _bn_font():
@@ -61,6 +63,16 @@ def _cells(df, rows=15, cols=6):
     d = df.iloc[:rows, :cols]
     return [list(map(str, d.columns))] + [[f"{v:,.2f}" if isinstance(v, float) else str(v) for v in r] for r in d.itertuples(index=False)]
 
+
+APP_URL = "https://nyc-taxi-ai.streamlit.app/"
+
+def qr_png(url=APP_URL):
+    """QR code for the live app, as PNG bytes. Scan it, app opens."""
+    import qrcode
+    buf = io.BytesIO()
+    qrcode.make(url, box_size=8, border=2).save(buf, format="PNG")
+    return buf.getvalue()
+
 def make_pdf(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
     """Build the PDF. Pass ai={...} to include the AI answer too."""
     from reportlab.lib.pagesizes import A4
@@ -97,6 +109,10 @@ def make_pdf(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
             t.setStyle([("GRID",(0,0),(-1,-1),0.4,colors.grey), ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#dbeafe"))])
             story += [Spacer(1,3*mm), t]
         story += [Spacer(1,3*mm), Paragraph(f"<b>{H['sql']}:</b> {escape(ai['sql'] or 'none')}", styles["Normal"])]
+    # QR at the end, so anyone with the printed report can open the app.
+    story += [Spacer(1,6*mm), Paragraph(H["scan"], styles["Heading2"]),
+              Image(io.BytesIO(qr_png()), width=38*mm, height=38*mm),
+              Paragraph(APP_URL, styles["Normal"])]
     doc.build(story); return buf.getvalue()
 
 def make_docx(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
@@ -131,4 +147,7 @@ def make_docx(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
             for row in rows:
                 for cell, text in zip(t.add_row().cells, row): cell.text = text
         d.add_heading(H["sql"], 2); d.add_paragraph(ai["sql"] or "none")
+    d.add_heading(H["scan"], 1)
+    d.add_picture(io.BytesIO(qr_png()), width=Mm(38))
+    d.add_paragraph(APP_URL)
     buf = io.BytesIO(); d.save(buf); return buf.getvalue()
