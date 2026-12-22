@@ -104,14 +104,15 @@ def _pdf_styles():
     styles = getSampleStyleSheet(); font = _pdf_font()
     for s in styles.byName.values():
         if hasattr(s, "fontName"): s.fontName, s.shaping = (font + "-Bold" if "Bold" in s.fontName else font), 1
-    for name in ("Normal", "Italic"): styles[name].leading = 15
+    for name in ("Normal", "Italic"): styles[name].leading, styles[name].alignment = 15, 4      # 4 = justified
+    styles.add(styles["Normal"].clone("Code left", alignment=0))      # SQL stays left aligned
     return styles
 
 def _pdf_table(rows, styles, widths=None, header=True, size=8.5):
     """Grid table whose cells wrap, for English and Bangla."""
     from reportlab.lib import colors
     from reportlab.platypus import Paragraph, Table
-    cell = styles["Normal"].clone("cell", fontSize=size, leading=size + 4)
+    cell = styles["Normal"].clone("cell", fontSize=size, leading=size + 4, alignment=0)
     t = Table([[Paragraph(f"<b>{_rich(c)}</b>" if header and i == 0 else _rich(c), cell) for c in row] for i, row in enumerate(rows)],
               colWidths=widths, repeatRows=1 if header else 0, hAlign="LEFT")
     t.setStyle([("GRID", (0,0), (-1,-1), 0.4, colors.grey), ("VALIGN", (0,0), (-1,-1), "TOP")]
@@ -144,7 +145,7 @@ def make_pdf(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
         if ai.get("chart"): story += [Spacer(1,3*mm), Image(io.BytesIO(ai["chart"]), width=160*mm, height=72*mm)]
         if ai.get("caption"): story.append(P(f"<i>{_rich(ai['caption'])}</i>"))
         if ai.get("df") is not None and len(ai["df"]): story += [Spacer(1,3*mm), _pdf_table(_cells(ai["df"]), styles, size=7)]
-        story += [Spacer(1,3*mm), P(f"<b>{_rich(H['sql'])}:</b> {_rich(ai['sql'] or 'none')}")]
+        story += [Spacer(1,3*mm), P(f"<b>{_rich(H['sql'])}:</b> {_rich(ai['sql'] or 'none')}", "Code left")]
     # QR at the end, so anyone with the printed report can open the app.
     story += [Spacer(1,6*mm), KeepTogether([P(_rich(H["scan"]), "Heading2"), Image(io.BytesIO(qr_png()), width=38*mm, height=38*mm), P(APP_URL)])]
     doc.build(story); return buf.getvalue()
@@ -195,7 +196,7 @@ def make_eval_pdf(results, model):
     for i, x in enumerate(b["results"], 1):
         story.append(P(f"<b>{i}. {_rich(x['question'])}</b>"))
         story += [P(("&bull; " if bullet else "") + _rich(t)) for bullet, t in _plain(x["answer"])]
-        story += [Paragraph(_rich(f"SQL: {x['sql'] or 'none'}"), styles["Normal"].clone("sql", fontSize=7.5, leading=10)), Spacer(1,3*mm)]
+        story += [Paragraph(_rich(f"SQL: {x['sql'] or 'none'}"), styles["Normal"].clone("sql", fontSize=7.5, leading=10, alignment=0)), Spacer(1,3*mm)]
     doc.build(story); return buf.getvalue()
 
 def make_docx(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
