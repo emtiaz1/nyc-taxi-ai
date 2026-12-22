@@ -15,7 +15,9 @@ from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memor
 from viz.charts import (dual_axis_line, zone_map, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
                         stacked_bar, choose_chart, chart_columns, auto_chart, label, set_theme)
 from reports.export import make_pdf, make_docx, result_chart, _chart_png
-from features import fare_estimate, peak_cell, charts_zip, ab_compare, DAYS, DAYS_BN
+from features import (fare_estimate, peak_cell, charts_zip, ab_compare, whatif_simulator,
+                      zone_recommendations, DAYS, DAYS_BN,
+                      AnswerCache, answer_cache_key, is_followup)
 from icons import icon, section
 
 ROOT0 = os.path.dirname(os.path.abspath(__file__))
@@ -133,12 +135,14 @@ T = {
    hour="Pickup hour", dist="Max distance (miles)", tabs=["Overview","Explore","AI Assistant","Predict","Anomalies"],
    trips="Trips", revenue="Revenue (USD)", duration="Avg duration (min)", fare="Avg fare (USD)", distance="Avg distance (mi)",
    ask="Ask", question="Question", zone_search="Zone search", fare_calc="Fare calculator",
-   peak="Peak hour", download_zip="Download all charts (ZIP)", report_lang="Report language"),
+   peak="Peak hour", whatif="What-if simulator", recommend="Recommended zones",
+   fare_change="Fare change (%)", elasticity="Demand elasticity", download_zip="Download all charts (ZIP)", report_lang="Report language"),
  "bn": dict(filters="ফিল্টার", borough="পিকআপ বরো", payment="পেমেন্টের ধরন", date="পিকআপ তারিখ",
    hour="পিকআপ ঘণ্টা", dist="সর্বোচ্চ দূরত্ব (মাইল)", tabs=["সারসংক্ষেপ","অন্বেষণ","AI সহকারী","পূর্বাভাস","অস্বাভাবিক ট্রিপ"],
    trips="ট্রিপ", revenue="আয় (USD)", duration="গড় সময় (মিনিট)", fare="গড় ভাড়া (USD)", distance="গড় দূরত্ব (মাইল)",
    ask="জিজ্ঞেস করুন", question="প্রশ্ন", zone_search="জোন খুঁজুন", fare_calc="ভাড়া হিসাব",
-   peak="ব্যস্ততম সময়", download_zip="সব chart ডাউনলোড (ZIP)", report_lang="রিপোর্টের ভাষা")}
+   peak="ব্যস্ততম সময়", whatif="What-if হিসাব", recommend="সুপারিশ করা জোন",
+   fare_change="ভাড়া বদল (%)", elasticity="চাহিদার elasticity", download_zip="সব chart ডাউনলোড (ZIP)", report_lang="রিপোর্টের ভাষা")}
 lang = "bn" if st.sidebar.radio(":material/language: Language / ভাষা", ["English", "বাংলা"], horizontal=True) == "বাংলা" else "en"
 L = T[lang]
 st.sidebar.image(os.path.join(ROOT0, "assets", "logo.svg"), width=90)
@@ -209,6 +213,22 @@ with tab_over:
     else: st.info("Zone map needs the TLC zone shapes; they are not used with sample data or without internet.")
     show(zone_chart(all_zones.head(20), metric))
 
+    # Where should a driver wait? Rank zones by money per active hour + demand.
+    section(st, L["recommend"], "recommend")
+    zone_stats = fq(f"""SELECT pickup_zone, pickup_borough, count(*) trips, sum(total_amount) revenue,
+        count(DISTINCT date_trunc('hour', pickup_time)) active_hours
+        FROM trips WHERE {WHERE} AND pickup_zone IS NOT NULL GROUP BY 1,2""")
+    recs = zone_recommendations(zone_stats, top_n=5, lang=lang)
+    if len(recs):
+        show_rec = recs.copy()
+        show_rec["revenue"] = show_rec["revenue"].round(0)
+        show_rec["revenue_per_hour"] = show_rec["revenue_per_hour"].round(1)
+        show_rec["avg_total"] = show_rec["avg_total"].round(2)
+        st.dataframe(show_rec, width="stretch", hide_index=True)
+        st.caption("Score = 60% revenue per active hour + 40% demand (log trips), from the filtered trips. "
+                   "Zones under 50 trips are left out." if lang == "en" else
+                   "Score = ৬০% সক্রিয় ঘণ্টায় আয় + ৪০% চাহিদা, ফিল্টার করা ট্রিপ থেকে। ৫০ ট্রিপের কম জোন বাদ।")
+
 with tab_explore:
     heat = fq(f"SELECT weekday, pickup_hour, count(*) trips FROM trips WHERE {WHERE} GROUP BY 1,2")
     show(heatmap(heat))
@@ -244,7 +264,7 @@ with tab_explore:
                       all_zones.head(15)["trips"][::-1], color="#14B8A6"))}
         st.download_button(":material/download: " + L["download_zip"], charts_zip(bundle), "nyc_taxi_charts.zip", "application/zip")
     sample = fq(f"""SELECT pickup_borough, payment_label, fare_amount FROM trips
-        WHERE {WHERE} ORDER BY hash(pickup_time) LIMIT 20000""")
+        WHERE {WHERE} ORDER BY hash(pickup_time) LIMIT 8000""")  # display sample only; KPIs above use every filtered trip
     by = st.selectbox("Box plot by", ["pickup_borough", "payment_label"], format_func=label)
     show(box_plot(sample, by))
     flows = fq(f"""SELECT pickup_borough, dropoff_borough, count(*) trips FROM trips
@@ -279,6 +299,22 @@ with tab_explore:
         st.caption("✓ Verified from sampled filtered trips. |t| > 2 ≈ significant; Cohen's d: 0.2 small, 0.5 medium, 0.8 large.")
     except ValueError as e:
         st.info(str(e))
+
+    # Fare goes up or down, then what? Elasticity is an assumption, not data.
+    section(st, L["whatif"], "whatif")
+    w1, w2 = st.columns(2)
+    fare_pct = w1.slider(L["fare_change"], -50, 50, 10, key="wi_fare")
+    elas = w2.slider(L["elasticity"], -1.0, 0.0, -0.3, 0.05, key="wi_elas",
+                     help="How much demand reacts: -0.3 means a 10% fare rise cuts trips by about 3%.")
+    wi = whatif_simulator(int(kpis["trips"]), float(kpis["revenue"]), fare_pct, elas)
+    m1, m2, m3 = st.columns(3)
+    m1.metric(L["trips"], f"{wi['trips_new']:,}", f"{wi['trips_change_pct']:+.1f}%")
+    m2.metric(L["revenue"], f"${wi['revenue_new']:,.0f}", f"{wi['revenue_change_pct']:+.1f}%")
+    m3.metric("Avg revenue / trip" if lang == "en" else "ট্রিপপ্রতি গড় আয়",
+              f"${wi['avg_revenue_per_trip'] * (1 + fare_pct/100):.2f}")
+    st.caption("Estimate only: trips change by elasticity x fare change, revenue per trip scales with fare. "
+               "Tips and tolls ignored." if lang == "en" else
+               "শুধু অনুমান: ট্রিপ বদল = elasticity x ভাড়া বদল। Tip আর toll ধরা হয়নি।")
     filtered_csv = fq(f"""SELECT pickup_time, pickup_borough, pickup_zone, dropoff_zone, trip_distance,
         duration_min, fare_amount, tip_amount, total_amount, payment_label FROM trips
         WHERE {WHERE} ORDER BY pickup_time LIMIT 10000""")
@@ -290,22 +326,37 @@ with tab_ai:
              "Groq answers first (fast), Gemini is the backup. Without a Groq/Gemini key, "
              "a labelled rule-based demo answers a few fixed questions only.")
     if "memory" not in st.session_state: st.session_state.memory = Memory()
+    if "answer_cache" not in st.session_state: st.session_state.answer_cache = AnswerCache()
     if st.button(":material/restart_alt: Reset conversation memory"):
-        st.session_state.memory.reset(); st.session_state.pop("answer", None); st.success("Memory cleared.")
+        st.session_state.memory.reset(); st.session_state.answer_cache.clear()
+        st.session_state.pop("answer", None); st.success("Memory and answer cache cleared.")
     memory_box = st.empty()
     question = st.text_input(L["question"] + " (English / বাংলা)", "কোন বরোতে সবচেয়ে লম্বা ট্রিপ হয়?" if lang=="bn" else "Which borough has the longest trips?")
     use_filters = st.checkbox("Apply the sidebar filters to my question", value=False)
     if st.button(":material/send: " + L["ask"], type="primary"):
         text = json.dumps({k: v for k, v in filters.items() if v}, default=str) if use_filters else ""
-        # Saved in the session, so changing the chart type or a filter does not lose the answer.
-        st.session_state.answer = with_clock("Generating SQL, checking it, running it...", ask, base, schema,
-                                             question, st.session_state.memory, text)
+        # Same standalone question + same filters = cached answer, no LLM call.
+        # Follow-ups skip the cache, they depend on the conversation.
+        key = None if is_followup(question) else answer_cache_key(question, text)
+        hit = st.session_state.answer_cache.get(key) if key else None
+        if hit is not None:
+            st.session_state.memory.add(question, hit["sql"], f"{len(hit['df'])} rows (cached)")
+            st.session_state.answer = hit
+        else:
+            # Saved in the session, so changing chart type/filter does not lose it.
+            ans = with_clock("Generating SQL, checking it, running it...", ask, base, schema,
+                             question, st.session_state.memory, text)
+            if key: st.session_state.answer_cache.put(key, ans)
+            st.session_state.answer = ans
     turns = st.session_state.memory.turns
     memory_box.caption(f"Memory: {len(turns)} of 5 turns. " + (" > ".join(t["question"] for t in turns) if turns else "Ask a follow-up after your first question."))
     r = st.session_state.get("answer")
     ai = None
     if r:
         st.markdown(f"**Question:** {r['question']}")
+        if r.get("cached"):
+            st.success(("⚡ Cached answer" if lang == "en" else "⚡ Cache থেকে উত্তর") +
+                       f" · saved {r.get('original_seconds', 0)}s · first asked {r.get('cached_at', '')}")
         st.caption(f"Answered by: {r['provider']} | {r['seconds']}s | retries: {r['retries']}")
         if r["sql"]: st.code(r["sql"], language="sql")
         (st.error if r["error"] else st.markdown)(r["answer"])

@@ -30,6 +30,9 @@ _PATHS = {
  "search": '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>',
  "taxi": '<path d="M5 16 6.8 9.5A2 2 0 0 1 8.7 8h6.6a2 2 0 0 1 1.9 1.5L19 16"/><rect x="3" y="16" width="18" height="4" rx="1.5"/><circle cx="7" cy="20" r="1.6"/><circle cx="17" cy="20" r="1.6"/><path d="M9 8V5h6v3"/>',
  "peak": '<path d="M3 20h18"/><path d="M5 20v-6M9.5 20V8M14 20V4M18.5 20v-9"/>',
+ "whatif": '<path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',
+ "recommend": '<path d="m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6L3.2 9.4l6.1-.8z"/>',
+ "qr": '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM21 14v.01M14 21v.01M18 18h3v3h-3z"/>',
  "download": '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>',
 }
 def icon(name, size=20):
