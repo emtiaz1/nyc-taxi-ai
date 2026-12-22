@@ -25,9 +25,9 @@ Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and add your
 
 | Key | Use |
 |---|---|
-| `GROQ_API_KEY` | Main model, `openai/gpt-oss-120b` |
-| `GEMINI_API_KEY` | Optional backup when Groq fails |
-| `GROQ_MODEL`, `GEMINI_MODEL` | Optional, to change the model |
+| `GEMINI_API_KEY` | Main model, `gemini-3.5-flash-lite` |
+| `GROQ_API_KEY` | Backup when Gemini fails: `openai/gpt-oss-120b`, then `qwen/qwen3.8-27b` |
+| `GROQ_MODEL`, `GROQ_MODEL_2`, `GEMINI_MODEL` | Optional, to change the model |
 
 Without a key, a labelled rule-based demo answers a few fixed questions. Those answers are not LLM results.
 
@@ -76,10 +76,12 @@ The LLM never writes Python, so there is no `exec()`, import or operating system
 
 ```bash
 USE_SAMPLE_DATA=1 python -m pytest -q
-python scripts/run_experiments.py
+python benchmark/run.py
 ```
 
-The second command needs an LLM key and internet. It writes the result files: the 15-question benchmark, 10 phrasings, model errors, query speed and the storage comparison. The same run is available online by opening the app with `?eval=1` and using the Evaluation box in the AI Assistant tab. A benchmark counts as an LLM result only when `llm_benchmark` is `true` in `benchmark/results/results.json`.
+The second command needs an LLM key and internet. It asks 10 questions (simple, filtered, time, ranking, follow-up, unanswerable and Bangla) and tests 10 informal phrasings. That is about 30 LLM requests. `benchmark/questions.json` holds 15 questions for a longer run.
+
+The same benchmark runs online: open the app with `?eval=1` and use the Evaluation box in the AI Assistant tab. It also measures model errors, query speed and storage, without using the LLM. A benchmark counts as an LLM result only when `llm_benchmark` is `true` in `benchmark/results/results.json`.
 
 ## Limits
 

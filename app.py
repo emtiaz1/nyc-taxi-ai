@@ -11,7 +11,7 @@ import plotly.express as px
 import streamlit as st
 
 from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, zone_geojson
-from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS
+from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS, PROVIDERS
 from viz.charts import (dual_axis_line, zone_map, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
                         stacked_bar, choose_chart, chart_columns, chart_frame, day_names, auto_chart, label, set_theme)
 from reports.export import make_pdf, make_docx, make_xlsx, result_chart, _chart_png
@@ -73,7 +73,7 @@ META = ("Course: Deep Learning (CSE638) | Teacher: Sadat Hasan, Adj. Faculty, CS
 
 # Copy secrets to the environment once, so the background LLM thread can read them.
 try:
-    for name in ("GEMINI_API_KEY", "GROQ_API_KEY", "GEMINI_MODEL", "GROQ_MODEL"):
+    for name in ("GEMINI_API_KEY", "GROQ_API_KEY", "GEMINI_MODEL", "GROQ_MODEL", "GROQ_MODEL_2"):
         if st.secrets.get(name): os.environ.setdefault(name, st.secrets[name])
 except Exception:
     pass   # no secrets file on a local run
@@ -332,7 +332,7 @@ with tab_explore:
 
 with tab_ai:
     st.write("Ask in plain language. Generated SQL is parsed and checked by the SQL guard before it runs. "
-             "Groq answers first (fast), Gemini is the backup. Without a Groq/Gemini key, "
+             "Gemini Flash-Lite answers first. Two Groq models are the backups. Without a Groq/Gemini key, "
              "a labelled rule-based demo answers a few fixed questions only.")
     if "memory" not in st.session_state: st.session_state.memory = Memory()
     if "answer_cache" not in st.session_state: st.session_state.answer_cache = AnswerCache()
@@ -443,19 +443,37 @@ with tab_ai:
     # Hidden unless the address ends in ?eval=1, so visitors do not use up the LLM quota by accident.
     if st.query_params.get("eval") == "1":
         section(st, "Evaluation", "model")
-        st.caption("Asks the LLM 15 benchmark questions and 10 phrasings, retrains the models and measures speed. "
-                   "Takes about 5-8 minutes. Download the ZIP and put the files in the repo.")
-        if st.button("Run full evaluation", disabled=not has_key()):
-            from scripts.run_experiments import collect, result_files, results_zip
+        st.caption("10 benchmark questions and 10 phrasings, about 30 AI requests. Model errors, query speed and data quality are measured without AI. "
+                   "Takes about 5 minutes. Download the ZIP and put the files in the repo.")
+        tested = st.selectbox("Model to test (one per run)", PROVIDERS)
+        if st.button("Run evaluation", disabled=not has_key()):
+            from benchmark.run import run as run_benchmark, run_phrasings, RateLimited
+            from ml.models import pair_median_distances, train_all, anomalies
+            from scripts.run_experiments import storage_numbers, results_zip
             note = st.empty()
-            res_new = collect(base.cursor(), ensure_data()[0], is_sample, progress=lambda m: note.info(m))
-            note.empty(); st.session_state.evaluation = (res_new, results_zip(result_files(base.cursor(), res_new)))
+            try:
+                b = run_benchmark(base.cursor(), pause=8, progress=lambda m: note.info(m), only=tested)
+                p = run_phrasings(base.cursor(), pause=5, progress=lambda m: note.info(m), only=tested) or []
+                note.info("Measuring speed and training the models, no AI used here...")
+                times = pd.Series([filtered_aggregate(con, {"hour_range": (7, 9)}, "pickup_borough")[1] for _ in range(20)])
+                metrics, fitted = train_all(base.cursor(), pair_median_distances(base.cursor()))
+                full = {"is_sample": is_sample, "quality": quality,
+                        "query_seconds": {"median": times.median(), "p95": times.quantile(.95), "runs": 20},
+                        "storage": storage_numbers(base.cursor(), ensure_data()[0]),
+                        "prediction": {"metrics": metrics, "importance": fitted["importance"], "n_train": fitted["n_train"],
+                                       "n_test": fitted["n_test"], "split": "train Oct 1-20, test Oct 26-31 (time split, one seed)"},
+                        "anomaly": anomalies(base.cursor())[3], "benchmark": b, "phrasings": p}
+                text = lambda x: json.dumps(x, indent=1, default=str, ensure_ascii=False)
+                st.session_state.evaluation = (b, p, results_zip({"results.json": text(full), "benchmark/results/results.json": text(b), "benchmark/results/phrasings.json": text(p),
+                    "quality.json": text({**quality, "is_sample": is_sample}), "schema.json": text(schema)}))
+                note.empty()
+            except RateLimited as e: note.error(str(e))
         if "evaluation" in st.session_state:
-            res_new, packed = st.session_state.evaluation
-            b, p = res_new["benchmark"], res_new["phrasings"] or []
-            st.write(f"Benchmark: {sum(x['correct'] for x in b['results'])}/{b['n']} correct. Phrasings: {sum(x['ok'] for x in p)}/{len(p)}. "
-                     + ("Every answer came from an LLM." if b["llm_benchmark"] else "NOT a valid LLM benchmark: some answers did not come from an LLM."))
-            st.dataframe(pd.DataFrame(b["results"])[["id", "type", "question", "correct", "provider", "retries", "seconds", "format_ok"]], width="stretch", hide_index=True)
+            b, p, packed = st.session_state.evaluation
+            st.write(f"{b['tested_provider']}: {sum(x['correct'] for x in b['results'])}/{b['n']} questions correct, {sum(x['ok'] for x in p)}/{len(p)} phrasings used the right columns. "
+                     + ("Every answer came from the AI model." if b["llm_benchmark"] else "NOT a valid benchmark: some answers did not come from an AI model."))
+            st.dataframe(pd.DataFrame(b["results"])[["id", "type", "question", "correct", "provider", "retries", "seconds", "format_ok", "sql"]], width="stretch", hide_index=True)
+            st.dataframe(pd.DataFrame(p)[["question", "must_use", "ok", "missing", "sql"]], width="stretch", hide_index=True)
             st.download_button("Download result files (ZIP)", packed, "evaluation_results.zip", "application/zip")
 
 with tab_pred:
