@@ -12,15 +12,29 @@ def db():
     trip, zone, _ = make_sample(3000)
     con = connect(trip, zone); return con, schema_dict(con)
 
-def play(monkeypatch, replies, key="GEMINI_API_KEY"):
-    """Replace the Gemini call with a list of prepared replies."""
-    monkeypatch.setenv(key, "test"); monkeypatch.delenv("GROQ_API_KEY", raising=False)
+def play(monkeypatch, replies, key="GROQ_API_KEY"):
+    """Replace the Groq (primary) call with a list of prepared replies."""
+    monkeypatch.setenv(key, "test"); monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     seen, it = [], iter(replies)
     def call(prompt, user):
         seen.append(user); r = next(it)
         if isinstance(r, Exception): raise r
         return r
-    monkeypatch.setattr(P, "_gemini", call); return seen
+    monkeypatch.setattr(P, "_groq", call); return seen
+
+def test_groq_is_primary_and_gemini_not_called(db, monkeypatch):
+    play(monkeypatch, [SQL, TEXT])
+    monkeypatch.setattr(P, "_gemini", lambda *a: pytest.fail("Gemini called although Groq succeeded"))
+    r = P.ask(*db, "fare by weekday")
+    assert r["provider"] == "Groq" and r["error"] is None
+
+def test_gemini_backup_when_groq_fails(db, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test"); monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setattr(P, "_groq", lambda *a: (_ for _ in ()).throw(P.LLMError("down")))
+    replies = iter([SQL, TEXT])
+    monkeypatch.setattr(P, "_gemini", lambda *a: next(replies))
+    r = P.ask(*db, "fare by weekday")
+    assert r["provider"] == "Gemini (backup)" and r["error"] is None
 
 def test_good_answer_has_caption(db, monkeypatch):
     play(monkeypatch, [SQL, TEXT]); r = P.ask(*db, "fare by weekday")
