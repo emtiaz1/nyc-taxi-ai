@@ -78,6 +78,44 @@ div[data-baseweb="select"]>div,div[data-baseweb="input"]>div{{background:var(--c
 .side-head{{display:flex;align-items:center;gap:.55rem;color:var(--text);font-weight:700;margin:.4rem 0 .2rem}}
 .side-head .line-icon{{color:var(--accent)}}
 </style>""", unsafe_allow_html=True)
+if THEME == "light":
+    # Streamlit itself stays on its dark theme, so its own parts need light colors here.
+    st.markdown("""<style>
+.stApp{color-scheme:light}
+[data-testid="stHeader"]{background:var(--bg)!important}
+[data-testid="stHeader"] :is(button,span,p,svg,a){color:var(--text)!important}
+:is([data-testid="stBaseButton-secondary"],[data-testid="stExpander"] details){background:var(--card)!important;color:var(--text)!important;border-color:var(--border)!important}
+[data-testid="stBaseButton-secondary"]:hover{border-color:var(--accent)!important}
+[data-testid="stBaseButton-primary"],[data-testid="stBaseButton-primary"] *{background-color:var(--accent)!important;color:#FFFFFF!important}
+button:disabled{opacity:.55}
+:is([data-testid="stMultiSelect"],[data-testid="stSelectbox"]) [role="group"],
+:is([data-testid="stTextInputRootElement"],[data-testid="stNumberInputContainer"]){background:var(--card)!important;border-color:var(--border)!important}
+:is([data-testid="stMultiSelect"],[data-testid="stSelectbox"],[data-testid="stTextInput"],[data-testid="stNumberInput"]) :is(input,button,svg,span,div){color:var(--text)!important}
+:is([data-testid="stTextInput"],[data-testid="stNumberInput"]) input{background:transparent!important}
+:is([data-testid="stMultiSelect"],[data-testid="stSelectbox"],[data-testid="stTextInput"]) input::placeholder{color:var(--muted)!important;-webkit-text-fill-color:var(--muted);opacity:1}
+/* Empty radio and check boxes: white with a gray edge */
+[data-testid="stRadioOption"]:not(:has(input:checked))>div>div:first-child,[data-testid="stRadioOption"]:not(:has(input:checked))>div>div:first-child *,
+[data-testid="stCheckbox"]:not(:has(input:checked)) label>div:first-of-type{background:var(--card)!important}
+[data-testid="stRadioOption"]:not(:has(input:checked))>div>div:first-child{box-shadow:0 0 0 1px var(--muted);border-radius:50%}
+[data-testid="stCheckbox"]:not(:has(input:checked)) label>div:first-of-type{box-shadow:0 0 0 1px var(--muted);border-radius:4px}
+[data-testid="stMultiSelectTagsContainer"] [role="row"]{background:#CCEFEA!important}
+[data-testid="portal"] [role="listbox"],[role="listbox"]{background:var(--card)!important}
+[role="listbox"] *{color:var(--text)!important}
+[role="option"]:is(:hover,[aria-selected="true"],[data-focused="true"]){background:#E0F2F1!important}
+[data-testid="stTooltipContent"],[data-testid="stTooltipContent"] *{background:#0F2233!important;color:#FFFFFF!important}
+[data-testid="stTooltipIcon"] *{color:var(--muted)!important;stroke:var(--muted)!important}
+[data-testid="stAlertContainer"]{background:#E0F2FE!important;color:var(--text)!important}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]){background:#FEF3C7!important}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]){background:#DCFCE7!important}
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]){background:#FEE2E2!important}
+[data-testid="stMetricDelta"]{background:#F1F5F9!important}
+[data-testid="stMetricDelta"]:has([data-testid="stMetricDeltaIcon-Up"]){background:#DCFCE7!important}
+[data-testid="stMetricDelta"]:has([data-testid="stMetricDeltaIcon-Down"]){background:#FEE2E2!important}
+:is([data-testid="stMetricDelta"],[data-testid="stMetricDelta"] *){color:var(--text)!important}
+.stMarkdown :not(pre)>code{background:#E8EEF4!important;color:#0F766E!important}
+/* Tables, small card charts and SQL boxes are drawn dark; turning the colors around makes them light. */
+[data-testid="stDataFrameResizable"],[data-testid="stMetricChart"],[data-testid="stCode"]{filter:invert(1) hue-rotate(180deg)}
+</style>""", unsafe_allow_html=True)
 try: st.logo(os.path.join(ROOT0, "assets", "logo.svg"))
 except Exception: pass
 META = ("Course: Deep Learning (CSE638) | Teacher: Sadat Hasan, Adj. Faculty, CSE, "
@@ -93,11 +131,12 @@ except Exception:
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SVG = {"toImageButtonOptions": {"format": "svg"}}   # camera icon on every chart saves SVG
 
-def show(fig):
+def show(fig, **config):
     """Draw a chart with the shared settings and the active light/dark template."""
     fig.update_layout(template=PLOTLY_TEMPLATE, paper_bgcolor="rgba(0,0,0,0)",
                       plot_bgcolor="rgba(0,0,0,0)", font_color=C["text"])
-    st.plotly_chart(fig, width="stretch", config=SVG)
+    # Streamlit's chart theme always uses the dark text color, so the light theme skips it.
+    st.plotly_chart(fig, width="stretch", config={**SVG, **config}, theme=None if THEME == "light" else "streamlit")
 
 def with_clock(label, fn, *args):
     """Run a slow call in a thread and show elapsed seconds while waiting."""
@@ -229,7 +268,9 @@ with tab_over:
     all_zones = fq(f"""SELECT pu_zone_id AS zone_id, any_value(pickup_zone) AS pickup_zone, count(*) trips, avg(total_amount) avg_total,
         median(duration_min) median_duration FROM trips WHERE {WHERE} GROUP BY 1 ORDER BY trips DESC""")
     metric = st.selectbox("Map metric", ["trips", "avg_total", "median_duration"], format_func=label)
-    if shapes: show(zone_map(all_zones, shapes, metric))
+    if shapes:
+        show(zone_map(all_zones, shapes, metric), scrollZoom=False, displayModeBar=True)      # the wheel scrolls the page
+        st.caption("Zoom with the + and − buttons above the map. Drag to move it." if lang=="en" else "Map ছোট বড় করতে ওপরের + ও − বাটন চাপুন। সরাতে টেনে ধরুন।")
     else: st.info("Zone map needs the TLC zone shapes; they are not used with sample data or without internet.")
     show(zone_chart(all_zones.head(20), metric))
 
