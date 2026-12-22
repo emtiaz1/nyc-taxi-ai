@@ -2,15 +2,33 @@
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import plotly.io as pio
+pio.templates.default = "plotly_dark"
 
-COLORS = {"trips": "#2563eb", "fare": "#dc2626", "revenue": "#059669", "duration": "#7c3aed"}
+COLORS = {"trips": "#14B8A6", "fare": "#FACC15", "revenue": "#38BDF8", "duration": "#A78BFA"}
+TEMPLATE = "plotly_dark"
+SCALE = [[0, "#0B1220"], [0.5, "#0F766E"], [1, "#FACC15"]]   # heatmap / map colours
+
+def set_theme(name):
+    """Switch every chart between dark navy and light. Call before building figures."""
+    global TEMPLATE, SCALE
+    if name == "light":
+        TEMPLATE = "plotly_white"
+        SCALE = [[0, "#E0F2F1"], [0.5, "#14B8A6"], [1, "#B45309"]]
+        COLORS.update(fare="#D97706", revenue="#0284C7", duration="#7C3AED")
+    else:
+        TEMPLATE = "plotly_dark"
+        SCALE = [[0, "#0B1220"], [0.5, "#0F766E"], [1, "#FACC15"]]
+        COLORS.update(fare="#FACC15", revenue="#38BDF8", duration="#A78BFA")
+    pio.templates.default = TEMPLATE
+    return TEMPLATE
 
 LABELS = {"trips": "Trips", "avg_total": "Average total (USD)", "median_duration": "Median duration (min)",
     "pickup_borough": "Pickup borough", "dropoff_borough": "Drop-off borough", "pickup_zone": "Pickup zone",
     "payment_label": "Payment type", "fare_amount": "Fare (USD)", "pickup_hour": "Pickup hour", "pickup_date": "Date",
     "weekday": "Weekday", "avg_duration_min": "Average duration (min)", "revenue": "Revenue (USD)", "avg_fare": "Average fare (USD)"}
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-PAY_COLORS = {"Credit card": "#2563eb", "Cash": "#059669", "Other": "#94a3b8", "No charge": "#d97706",
+PAY_COLORS = {"Credit card": "#14B8A6", "Cash": "#FACC15", "Other": "#94a3b8", "No charge": "#d97706",
               "Dispute": "#dc2626", "Unknown": "#7c3aed", "Voided trip": "#475569"}
 
 def label(col):
@@ -31,7 +49,7 @@ def dual_axis_line(df):
 def zone_map(df, geojson, metric="trips"):
     """2) Choropleth of all pickup zones. df: zone_id, pickup_zone and the metric."""
     fig = px.choropleth_map(df, geojson=geojson, locations="zone_id", color=metric, hover_name="pickup_zone",
-        color_continuous_scale="Blues", map_style="white-bg", zoom=9, center={"lat": 40.70, "lon": -73.94},
+        color_continuous_scale=SCALE, map_style="white-bg", zoom=9, center={"lat": 40.70, "lon": -73.94},
         opacity=0.9, title=f"{label(metric)} by pickup zone", labels={metric: label(metric)})
     fig.update_layout(height=600, margin=dict(l=0, r=0, b=0))
     return fig
@@ -49,7 +67,7 @@ def heatmap(df):
     piv = df.pivot(index="weekday", columns="pickup_hour", values="trips").fillna(0)
     piv.index = [DAYS[int(i)] for i in piv.index]
     fig = px.imshow(piv, labels=dict(x="Hour of day", y="Weekday", color="Trips"),
-                    title="Trips by weekday and hour", color_continuous_scale="Blues", aspect="auto")
+                    title="Trips by weekday and hour", color_continuous_scale=SCALE, aspect="auto")
     return fig
 
 def box_plot(df, by="pickup_borough"):
