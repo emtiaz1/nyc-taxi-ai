@@ -1,6 +1,6 @@
 """PDF / Word report export: data, filters, KPIs, story, charts.
-English and Bangla: Bangla uses the bundled Noto Sans Bengali font for PDF;
-Word uses the same font name, system Bangla font if that is missing."""
+PDF uses the bundled Hind Siliguri font, which has both English and Bangla
+letters. Word uses Noto Sans Bengali, or a system Bangla font if missing."""
 import os
 HEADINGS = {
  "en": {"title": "NYC Taxi AI Analytics Platform", "kpis": "Key numbers", "quality": "Data quality",
@@ -13,18 +13,16 @@ HEADINGS = {
         "scan": "Live app খুলতে scan করুন"}}
 _FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "fonts")
 
-def _bn_font():
-    """Load the bundled Bangla font for reportlab, if it is there."""
-    try:
-        from reportlab.pdfbase import pdfmetrics
-        from reportlab.pdfbase.ttfonts import TTFont
-        if "NotoBengali" not in pdfmetrics.getRegisteredFontNames():
-            pdfmetrics.registerFont(TTFont("NotoBengali", os.path.join(_FONT_DIR, "NotoSansBengali-Regular.ttf")))
-            pdfmetrics.registerFont(TTFont("NotoBengali-Bold", os.path.join(_FONT_DIR, "NotoSansBengali-Bold.ttf")))
-            pdfmetrics.registerFontFamily("NotoBengali", normal="NotoBengali", bold="NotoBengali-Bold", italic="NotoBengali")
-        return "NotoBengali"
-    except Exception:
-        return None
+def _pdf_font():
+    """Register Hind Siliguri once. reportlab + uharfbuzz then join Bangla
+    letters and put vowel signs where they belong."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    if "Hind" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont("Hind", os.path.join(_FONT_DIR, "HindSiliguri-Regular.ttf")))
+        pdfmetrics.registerFont(TTFont("Hind-Bold", os.path.join(_FONT_DIR, "HindSiliguri-Bold.ttf")))
+        pdfmetrics.registerFontFamily("Hind", normal="Hind", bold="Hind-Bold", italic="Hind", boldItalic="Hind-Bold")
+    return "Hind"
 import io
 import matplotlib
 matplotlib.use("Agg")
@@ -87,46 +85,117 @@ def qr_png(url=APP_URL):
     qrcode.make(url, box_size=8, border=2).save(buf, format="PNG")
     return buf.getvalue()
 
+LABELS_BN = {"Trips": "ট্রিপ", "Revenue (USD)": "আয় (USD)", "Average duration (min)": "গড় সময় (মিনিট)",
+    "Average fare (USD)": "গড় ভাড়া (USD)", "Average distance (miles)": "গড় দূরত্ব (মাইল)",
+    "Raw rows": "মোট সারি (শুরুতে)", "Outside October": "অক্টোবরের বাইরে", "Duration not between 1 and 180 min": "সময় ১ থেকে ১৮০ মিনিটের বাইরে",
+    "Negative fare or total": "ঋণাত্মক ভাড়া বা মোট", "Distance under 0.1 mile": "দূরত্ব ০.১ মাইলের কম",
+    "Missing passenger count (filled with 1)": "যাত্রীসংখ্যা নেই (১ ধরা হয়েছে)", "Rows after cleaning": "পরিষ্কারের পর সারি",
+    "Rows removed": "বাদ দেওয়া সারি", "Exact duplicate rows": "হুবহু একই সারি", "Fare outliers (IQR)": "অস্বাভাবিক ভাড়া (IQR)",
+    "Distance outliers (IQR)": "অস্বাভাবিক দূরত্ব (IQR)", "Duration outliers (IQR)": "অস্বাভাবিক সময় (IQR)"}
+
+def _rich(text):
+    """Text safe for a PDF paragraph. The font has no arrow sign."""
+    from xml.sax.saxutils import escape
+    return escape(str(text).replace("\u2192", "->"))
+
+def _pdf_styles():
+    """Default styles in our font, with letter joining on and taller lines."""
+    from reportlab.lib.styles import getSampleStyleSheet
+    styles = getSampleStyleSheet(); font = _pdf_font()
+    for s in styles.byName.values():
+        if hasattr(s, "fontName"): s.fontName, s.shaping = (font + "-Bold" if "Bold" in s.fontName else font), 1
+    for name in ("Normal", "Italic"): styles[name].leading = 15
+    return styles
+
+def _pdf_table(rows, styles, widths=None, header=True, size=8.5):
+    """Grid table whose cells wrap, for English and Bangla."""
+    from reportlab.lib import colors
+    from reportlab.platypus import Paragraph, Table
+    cell = styles["Normal"].clone("cell", fontSize=size, leading=size + 4)
+    t = Table([[Paragraph(f"<b>{_rich(c)}</b>" if header and i == 0 else _rich(c), cell) for c in row] for i, row in enumerate(rows)],
+              colWidths=widths, repeatRows=1 if header else 0, hAlign="LEFT")
+    t.setStyle([("GRID", (0,0), (-1,-1), 0.4, colors.grey), ("VALIGN", (0,0), (-1,-1), "TOP")]
+               + ([("BACKGROUND", (0,0), (-1,0), colors.HexColor("#dbeafe"))] if header else []))
+    return t
+
 def make_pdf(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
     """Build the PDF. Pass ai={...} to include the AI answer too."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Image
-    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, KeepTogether
     H = HEADINGS.get(lang, HEADINGS["en"])
-    buf = io.BytesIO(); styles = getSampleStyleSheet()
-    if lang == "bn" and _bn_font():
-        for s in styles.byName.values(): s.fontName = "NotoBengali"
-    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=15*mm, bottomMargin=15*mm)
-    story = [Paragraph(H["title"], styles["Title"]),
-             Paragraph(meta, styles["Normal"]), Spacer(1,4*mm),
-             Paragraph(H["kpis"], styles["Heading2"]),
-             Table([[k, f"{v:,.2f}" if isinstance(v,float) else f"{v:,}"] for k,v in kpis.items()]),
-             Spacer(1,4*mm), Paragraph(H["quality"], styles["Heading2"]),
-             Table([[k, f"{v:,}"] for k,v in quality.items() if isinstance(v,int)]),
-             Spacer(1,4*mm), Paragraph(H["daily"], styles["Heading2"]),
-             Image(_chart_png(daily), width=170*mm, height=68*mm),
-             Spacer(1,4*mm), Paragraph(H["narrative"], styles["Heading2"]),
-             Paragraph(narrative.replace("\n","<br/>"), styles["Normal"])]
+    name = lambda k: LABELS_BN.get(k, k) if lang == "bn" else k
+    num = lambda v: f"{v:,.2f}" if isinstance(v, float) else f"{v:,}"
+    buf = io.BytesIO(); styles = _pdf_styles()
+    P = lambda text, style="Normal": Paragraph(text, styles[style])
+    two = [95*mm, 45*mm]
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=15*mm, bottomMargin=15*mm, title="NYC Taxi AI report")
+    story = [P(_rich(H["title"]), "Title"), P(_rich(meta)), Spacer(1,4*mm),
+             P(_rich(H["kpis"]), "Heading2"), _pdf_table([[name(k), num(v)] for k, v in kpis.items()], styles, two, header=False),
+             Spacer(1,4*mm), P(_rich(H["quality"]), "Heading2"),
+             _pdf_table([[name(k), num(v)] for k, v in quality.items() if isinstance(v, int)], styles, two, header=False),
+             Spacer(1,4*mm), KeepTogether([P(_rich(H["daily"]), "Heading2"), Image(_chart_png(daily), width=160*mm, height=64*mm)]),
+             Spacer(1,4*mm), P(_rich(H["narrative"]), "Heading2"), P(_rich(narrative).replace("\n", "<br/>"))]
     if ai:
-        from xml.sax.saxutils import escape
-        from reportlab.lib import colors
-        story += [Spacer(1,4*mm), Paragraph(H["ai"], styles["Heading2"]),
-                  Paragraph(f"<b>{H['question']}:</b> {escape(ai['question'])}", styles["Normal"]),
-                  Paragraph(f"<b>{H['by']}:</b> {escape(ai['provider'])}", styles["Normal"]), Spacer(1,2*mm)]
-        story += [Paragraph(("&bull; " if b else "") + escape(t), styles["Normal"]) for b, t in _plain(ai["answer"])]
-        if ai.get("chart"): story += [Spacer(1,3*mm), Image(io.BytesIO(ai["chart"]), width=165*mm, height=74*mm)]
-        if ai.get("caption"): story.append(Paragraph(f"<i>{escape(ai['caption'])}</i>", styles["Normal"]))
-        if ai.get("df") is not None and len(ai["df"]):
-            small = styles["Normal"].clone("small", fontSize=7, leading=9)
-            t = Table([[Paragraph(escape(c), small) for c in row] for row in _cells(ai["df"])], repeatRows=1)
-            t.setStyle([("GRID",(0,0),(-1,-1),0.4,colors.grey), ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#dbeafe"))])
-            story += [Spacer(1,3*mm), t]
-        story += [Spacer(1,3*mm), Paragraph(f"<b>{H['sql']}:</b> {escape(ai['sql'] or 'none')}", styles["Normal"])]
+        story += [Spacer(1,4*mm), P(_rich(H["ai"]), "Heading2"),
+                  P(f"<b>{_rich(H['question'])}:</b> {_rich(ai['question'])}"),
+                  P(f"<b>{_rich(H['by'])}:</b> {_rich(ai['provider'])}"), Spacer(1,2*mm)]
+        story += [P(("&bull; " if b else "") + _rich(t)) for b, t in _plain(ai["answer"])]
+        if ai.get("chart"): story += [Spacer(1,3*mm), Image(io.BytesIO(ai["chart"]), width=160*mm, height=72*mm)]
+        if ai.get("caption"): story.append(P(f"<i>{_rich(ai['caption'])}</i>"))
+        if ai.get("df") is not None and len(ai["df"]): story += [Spacer(1,3*mm), _pdf_table(_cells(ai["df"]), styles, size=7)]
+        story += [Spacer(1,3*mm), P(f"<b>{_rich(H['sql'])}:</b> {_rich(ai['sql'] or 'none')}")]
     # QR at the end, so anyone with the printed report can open the app.
-    story += [Spacer(1,6*mm), Paragraph(H["scan"], styles["Heading2"]),
-              Image(io.BytesIO(qr_png()), width=38*mm, height=38*mm),
-              Paragraph(APP_URL, styles["Normal"])]
+    story += [Spacer(1,6*mm), KeepTogether([P(_rich(H["scan"]), "Heading2"), Image(io.BytesIO(qr_png()), width=38*mm, height=38*mm), P(APP_URL)])]
+    doc.build(story); return buf.getvalue()
+
+QUALITY_TEXT = {"raw": "Raw rows", "outside_oct": "Outside October", "bad_duration": "Duration not between 1 and 180 min",
+    "negative_money": "Negative fare or total", "bad_distance": "Distance under 0.1 mile", "missing_passengers": "Missing passenger count (filled with 1)",
+    "clean": "Rows after cleaning", "removed": "Rows removed", "duplicate_rows": "Exact duplicate rows"}
+
+def make_eval_pdf(results, model):
+    """Evaluation results as a readable PDF: benchmark, phrasings, speed, models."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.platypus import CondPageBreak, SimpleDocTemplate, Paragraph, Spacer
+    b, p = results["benchmark"], results["phrasings"]
+    buf = io.BytesIO(); styles = _pdf_styles()
+    P = lambda text, style="Normal": Paragraph(text, styles[style])
+    yes = lambda ok: "Yes" if ok else "No"
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=15*mm, bottomMargin=15*mm, title="Evaluation results")
+    good, fine = sum(x["correct"] for x in b["results"]), sum(x["ok"] for x in p)
+    story = [P("NYC Taxi AI: evaluation results", "Title"),
+             P(f"<b>Model tested:</b> {_rich(model)}"), P(f"<b>Questions answered correctly:</b> {good} of {b['n']}"),
+             P(f"<b>Informal phrasings mapped to the right columns:</b> {fine} of {len(p)}")]
+    if not b["llm_benchmark"]: story.append(P("<b>Not a valid AI benchmark: some answers did not come from an AI model.</b>"))
+    if results.get("is_sample"): story.append(P("<b>Made with sample data, not the real trips.</b>"))
+    story += [Spacer(1,3*mm), P("Benchmark questions", "Heading2"),
+              P("Correct means the result matches a checked SQL query. Seconds include waiting when the model was busy. Completeness (1 to 5) is for the team to fill in."), Spacer(1,2*mm),
+              _pdf_table([["No.", "Question", "Type", "Correct", "Format OK", "Seconds", "Completeness"]]
+                         + [[i, x["question"], x["type"], yes(x["correct"]), yes(x["format_ok"]), x["seconds"], x["completeness_1_to_5"] or ""] for i, x in enumerate(b["results"], 1)],
+                         styles, [10*mm, 62*mm, 26*mm, 17*mm, 18*mm, 18*mm, 27*mm]),
+              Spacer(1,4*mm), P("Informal phrasings", "Heading2"),
+              _pdf_table([["Question", "Columns needed", "Right", "Missing"]]
+                         + [[x["question"], ", ".join(x["must_use"]).replace("|", " or "), yes(x["ok"]), ", ".join(x["missing"])] for x in p], styles, [66*mm, 64*mm, 16*mm, 32*mm])]
+    m = results["prediction"]
+    story += [CondPageBreak(60*mm), Spacer(1,4*mm), P("Trip-time models", "Heading2"), P(_rich(f"{m['split']}. {m['n_train']:,} training trips, {m['n_test']:,} test trips.")), Spacer(1,2*mm),
+              _pdf_table([["Model", "Average error (min)", "RMSE (min)", "R2"]] + [[k, v["MAE_min"], v["RMSE_min"], v["R2"]] for k, v in m["metrics"].items()], styles, [60*mm, 40*mm, 40*mm, 38*mm])]
+    q, st, an = results["query_seconds"], results["storage"], results["anomaly"]
+    story += [Spacer(1,4*mm), P("Speed, storage and anomaly test", "Heading2"),
+              _pdf_table([["Measure", "Result"],
+                  ["Filtered group-by query, median of 20 runs", f"{q['median'] * 1000:.0f} ms"], ["Same query, slowest 5%", f"{q['p95'] * 1000:.0f} ms"],
+                  [f"DuckDB memory ({st['duckdb_columns']} columns)", f"{st['duckdb_memory_mb']:,} MB"],
+                  [f"pandas memory ({st['pandas_columns']} columns)", f"{st['pandas_memory_mb']:,} MB"],
+                  [f"pandas load, then query ({st['pandas_columns']} columns)", f"{st['pandas_load_s']} s, then {st['pandas_query_s']} s"],
+                  ["Parquet file on disk", f"{st['parquet_file_mb']:,} MB"],
+                  ["Planted odd trips found in the top 1%", f"{an['detected_in_top_1pct']} of {an['injected']}"]], styles, [110*mm, 68*mm]),
+              Spacer(1,4*mm), P("Data quality", "Heading2"),
+              _pdf_table([["Check", "Rows"]] + [[QUALITY_TEXT[k], f"{v:,}"] for k, v in results["quality"].items() if k in QUALITY_TEXT], styles, [110*mm, 68*mm]),
+              Spacer(1,4*mm), P("Answers and SQL", "Heading2")]
+    for i, x in enumerate(b["results"], 1):
+        story.append(P(f"<b>{i}. {_rich(x['question'])}</b>"))
+        story += [P(("&bull; " if bullet else "") + _rich(t)) for bullet, t in _plain(x["answer"])]
+        story += [Paragraph(_rich(f"SQL: {x['sql'] or 'none'}"), styles["Normal"].clone("sql", fontSize=7.5, leading=10)), Spacer(1,3*mm)]
     doc.build(story); return buf.getvalue()
 
 def make_docx(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
@@ -134,6 +203,7 @@ def make_docx(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
     from docx import Document
     from docx.shared import Mm
     H = HEADINGS.get(lang, HEADINGS["en"])
+    name = lambda k: LABELS_BN.get(k, k) if lang == "bn" else k
     d = Document()
     if lang == "bn":
         d.styles["Normal"].font.name = "Noto Sans Bengali"
@@ -141,12 +211,12 @@ def make_docx(meta, kpis, quality, daily, narrative, ai=None, lang='en'):
     d.add_heading(H["kpis"], 1)
     t = d.add_table(rows=0, cols=2); t.style = "Light Grid Accent 1"
     for k,v in kpis.items():
-        c = t.add_row().cells; c[0].text = str(k); c[1].text = f"{v:,.2f}" if isinstance(v,float) else f"{v:,}"
+        c = t.add_row().cells; c[0].text = name(k); c[1].text = f"{v:,.2f}" if isinstance(v,float) else f"{v:,}"
     d.add_heading(H["quality"], 1)
     t = d.add_table(rows=0, cols=2); t.style = "Light Grid Accent 1"
     for k,v in quality.items():
         if isinstance(v,int):
-            c = t.add_row().cells; c[0].text = str(k); c[1].text = f"{v:,}"
+            c = t.add_row().cells; c[0].text = name(k); c[1].text = f"{v:,}"
     d.add_heading(H["daily"], 1)
     d.add_picture(_chart_png(daily), width=Mm(170))
     d.add_heading(H["narrative"], 1); d.add_paragraph(narrative)
