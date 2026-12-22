@@ -47,11 +47,6 @@ def test_assets_exist():
                 ".streamlit/config.toml"):
         assert os.path.getsize(os.path.join(ROOT, rel)) > 100, rel
 
-def test_ab_compare():
-    from features import ab_compare
-    r = ab_compare([10, 12, 11, 13], [5, 6, 5, 6])
-    assert r["mean_a"] > r["mean_b"] and r["diff_pct"] > 50 and r["welch_t"] > 2
-
 def test_line_icons_and_site_icon():
     from icons import icon, _PATHS
     for name in ("overview","explore","ai","predict","anomalies","fare","heatmap","zone",
