@@ -42,12 +42,26 @@ def _chart_png(daily):
 def result_chart(df, x, y, kind, fmt="png"):
     """AI result chart via matplotlib, PNG or SVG. No browser needed."""
     fig, ax = plt.subplots(figsize=(8, 3.6))
-    d = df.head(25)
+    d = df.head(25) if kind == "bar" else df.head(1000)   # a month has 31 days, do not cut a line at 25
     if kind == "line": ax.plot(d[x] if len(d) else [], d[y], marker="o", color="#2563eb")
     elif kind == "scatter": ax.scatter(d[x], d[y], color="#2563eb")
     else: ax.bar(d[x].astype(str), d[y], color="#2563eb")
     ax.set_xlabel(x); ax.set_ylabel(y); ax.set_title(f"{y} by {x}"); ax.tick_params(axis="x", rotation=45)
     fig.tight_layout(); buf = io.BytesIO(); fig.savefig(buf, format=fmt, dpi=200); plt.close(fig)
+    return buf.getvalue()
+
+def make_xlsx(sheets):
+    """{sheet name: DataFrame} -> Excel bytes, bold header, readable widths."""
+    import pandas as pd
+    from openpyxl.styles import Font
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for name, df in sheets.items():
+            df.to_excel(w, sheet_name=name[:31], index=False)
+            ws = w.sheets[name[:31]]; ws.freeze_panes = "A2"
+            for cell, col in zip(ws[1], df.columns):
+                cell.font = Font(bold=True)
+                ws.column_dimensions[cell.column_letter].width = min(40, max(12, len(str(col)) + 2))
     return buf.getvalue()
 
 def _plain(md):
