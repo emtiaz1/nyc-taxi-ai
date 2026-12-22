@@ -1,10 +1,21 @@
-"""Three-phase question engine: generate SQL -> guard+run -> explain. Gemini, Groq backup, rule fallback."""
+"""Three-phase question engine: generate SQL -> guard+run -> explain.
+
+Groq is the primary LLM (fast SQL generation, enough for this task); Gemini is
+the fallback when Groq fails or returns unusable JSON; rule-based demo last.
+"""
 import json, os, re, threading, time
 import pandas as pd
 import requests
 from llm.guard import validate_sql
 
 QUERY_SECONDS = 5   # hard time limit for LLM-written SQL
+
+def detect_language(text):
+    """'bn' when the text contains Bengali script, else 'en'."""
+    return "bn" if any("\u0980" <= ch <= "\u09ff" for ch in str(text)) else "en"
+
+LANG_RULE = {"en": "Answer in English.",
+             "bn": "প্রশ্নটি বাংলায়, তাই উত্তর বাংলায় দিন। SQL ও column নাম ইংরেজিতেই থাকবে।"}
 NO_KEY = "rule-based demo (no LLM key)"
 
 class LLMError(RuntimeError):
@@ -33,7 +44,9 @@ Business rules:
 {rules}
 Output ONLY JSON: {{"sql": "one DuckDB SELECT ..."}} or {{"unanswerable": "reason"}} if the data cannot answer.
 Never use tables other than trips/zones. Never add a LIMIT above 1000. Always alias aggregates clearly.
-For follow-up questions, resolve "that", "it" or "those" from the conversation."""
+For follow-up questions, resolve "that", "it" or "those" from the conversation.
+Questions may be in English or Bangla (বাংলা); understand both, SQL stays the same.
+If unanswerable, write the reason in the same language as the question."""
 
 def _gemini(prompt, user):
     """One Gemini call. Raises LLMError when the reply is empty or truncated."""
@@ -78,9 +91,12 @@ def _reason(e):
     return str(e) if isinstance(e, LLMError) else type(e).__name__
 
 def _llm(prompt, user):
-    """Try Gemini, then Groq. Returns (parsed JSON dict, provider) or raises LLMError with both reasons."""
+    """Try Groq first (primary, fast), then Gemini (backup).
+
+    Returns (parsed JSON dict, provider) or raises LLMError with both reasons.
+    """
     reasons = []
-    for name, call in (("Gemini", _gemini), ("Groq (backup)", _groq)):
+    for name, call in (("Groq", _groq), ("Gemini (backup)", _gemini)):
         try:
             found = re.search(r"\{.*\}", call(prompt, user), re.S)
             if not found: raise LLMError("reply was not JSON")
@@ -103,9 +119,18 @@ _KNOWN = set("borough boroughs longest revenue income money made day daily tip t
 CANNOT = ("No LLM key is set, and the demo rules do not cover this question. "
           "Add GEMINI_API_KEY or GROQ_API_KEY to answer it.")
 
+BN_WORDS = {"বরো": "borough", "আয়": "revenue", "রাজস্ব": "revenue", "টিপ": "tip", "জোন": "zone",
+            "এলাকা": "zone", "ঘণ্টা": "hour", "ভাড়া": "fare", "পেমেন্ট": "payment", "সপ্তাহান্ত": "weekend",
+            "সবচেয়ে লম্বা": "longest", "দীর্ঘতম": "longest", "দৈনিক": "daily", "প্রতিদিন": "daily",
+            "মোট ট্রিপ": "total trips", "কতগুলো ট্রিপ": "how many trips", "রাশ": "rush", "আবহাওয়া": "weather"}
+
 def fallback_sql(question, memory=None):
-    """Rule-based demo SQL when no LLM key is configured. Clearly labelled in the UI."""
+    """Rule-based demo SQL when no LLM key is configured. Clearly labelled in the UI.
+    Bangla questions are mapped word-by-word onto the same English rules."""
     q = question.lower()
+    for bn, en in BN_WORDS.items():
+        q = q.replace(bn, f" {en} ")
+    q = re.sub(r"[^a-z ]", " ", q) if detect_language(question) == "bn" else q
     if any(w in q for w in UNANSWERABLE):
         return None, "The trip data has no information about that, so this cannot be answered from the dataset."
     if set(re.findall(r"[a-z]+", q)) - _STOP - _KNOWN:
@@ -171,15 +196,17 @@ def run_sql(con, sql, seconds=QUERY_SECONDS):
     finally:
         timer.cancel(); cur.close()
 
-def _explain(question, df):
+def _explain(question, df, lang=None):
+    lang = lang or detect_language(question)
     """Phase 3. Returns (markdown answer, one-sentence caption, note about any LLM failure)."""
     if len(df) == 0:
-        return "The query returned no rows. Try a wider question.", "", ""
+        return ("কোনো row পাওয়া যায়নি। আরেকটু বড় পরিসরে প্রশ্ন করুন।" if lang == "bn"
+                else "The query returned no rows. Try a wider question."), "", ""
     note = ""
     if has_key():
         try:
             d, _ = _llm("Explain the query result in Markdown: one bold headline sentence, then 2-3 bullets on the main "
-                        "comparison or pattern. Use only the numbers given and do not guess causes. "
+                        "comparison or pattern. Use only the numbers given and do not guess causes. " + LANG_RULE[lang] + " "
                         'Output JSON {"answer": "...", "caption": "one sentence saying what a chart of this shows"}',
                         f"Question: {question}\nRows: {len(df)}\nResult:\n{df.head(40).to_csv(index=False)}")
             if d.get("answer"): return d["answer"], d.get("caption", ""), ""
@@ -187,12 +214,14 @@ def _explain(question, df):
         except LLMError as e:
             note = f"LLM explanation failed ({e}); showing plain numbers."
     first = ", ".join(f"{k} = {v:,.2f}" if isinstance(v, float) else f"{k} = {v}" for k, v in df.iloc[0].to_dict().items())
+    if lang == "bn":
+        return f"ফলাফলে {len(df)}টি row আছে। প্রথম row: {first}।", "", note
     return f"The result has {len(df)} row(s). First row: {first}.", "", note
 
-def narrate(task, data_text):
+def narrate(task, data_text, lang='en'):
     """Live LLM commentary for presets, feature importance, model results and anomalies. Raises LLMError."""
     d, provider = _llm("You are a careful data analyst writing for a taxi operations manager. Use only the numbers given. "
-                       "Never call a trip fraud; say unusual. State uncertainty when the data cannot show a cause. "
+                       "Never call a trip fraud; say unusual. State uncertainty when the data cannot show a cause. " + LANG_RULE.get(lang, LANG_RULE["en"]) + " "
                        'Output JSON {"answer": "Markdown with a short heading and 3-5 bullets"}',
                        f"Task: {task}\nData:\n{data_text}")
     if not d.get("answer"): raise LLMError("empty explanation")
@@ -201,8 +230,9 @@ def narrate(task, data_text):
 def ask(con, schema, question, memory=None, filters_text=""):
     """Full pipeline. Returns dict(sql, df, answer, caption, note, provider, seconds, retries, error)."""
     t0 = time.time()
+    lang = detect_language(question)
     out = {"question": question, "sql": None, "df": None, "answer": "", "caption": "", "note": "",
-           "provider": NO_KEY, "seconds": 0, "retries": 0, "error": None}
+           "provider": NO_KEY, "seconds": 0, "retries": 0, "error": None, "language": lang}
     def done(**kw):
         out.update(kw); out["seconds"] = round(time.time() - t0, 2); return out
     prompt = system_prompt(schema)
@@ -233,7 +263,7 @@ def ask(con, schema, question, memory=None, filters_text=""):
             sql = d.get("sql")
         except LLMError as e:
             return done(sql=sql, error=f"{error}; retry failed: {e}", answer=f"Query failed: {error}. The retry also failed: {e}.")
-    answer, caption, note = _explain(question, df)
+    answer, caption, note = _explain(question, df, lang)
     if memory is not None:
         memory.add(question, sql, f"{len(df)} rows; first rows {df.head(3).to_dict('records')}")
     return done(sql=sql, df=df, answer=answer, caption=caption, note=note)
