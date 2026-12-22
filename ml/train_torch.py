@@ -1,4 +1,4 @@
-"""PyTorch trip-time network with zone embeddings, compared on the same test trips as ml/models.py.
+"""PyTorch version of the trip-time model, zone embeddings and all.
 
 Run separately (Colab GPU or a laptop): pip install torch, then python ml/train_torch.py
 Split: train Oct 1-20, early stopping on Oct 21-25, one final test on Oct 26-31.
@@ -12,10 +12,10 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from data_layer.core import connect, ensure_data
 from ml.models import fetch, pair_median_distances
 
-N_ZONES = 266   # TLC zone IDs run from 1 to 265
+N_ZONES = 266   # zone IDs go 1..265
 
 class TripTimeNet(nn.Module):
-    """Zone IDs become learned vectors, joined with numeric inputs, then dense layers -> log minutes."""
+    """Zone IDs -> learned vectors, plus numeric inputs, out comes log minutes."""
     def __init__(self, n_numeric, emb=16):
         super().__init__()
         self.pu, self.do = nn.Embedding(N_ZONES, emb), nn.Embedding(N_ZONES, emb)
@@ -26,14 +26,14 @@ class TripTimeNet(nn.Module):
         return self.net(torch.cat([self.pu(pu), self.do(do), numeric], dim=1)).squeeze(1)
 
 def numeric_inputs(df, pair):
-    """Inputs known at pickup. No meter distance, fare or drop-off time."""
+    """Only pickup-time inputs. No fare, no meter distance, no drop-off time."""
     angle = 2 * np.pi * df["pickup_hour"] / 24
     dist = [pair.get((a, b), pair["global"]) for a, b in zip(df["pu_zone_id"], df["do_zone_id"])]
     return np.column_stack([np.sin(angle), np.cos(angle), df["weekday"], df["weekday"] >= 5,
                             df["passenger_count"], np.log1p(dist)]).astype("float32")
 
 def train(con, n_train=1_000_000, epochs=30, batch=4096, patience=4, seed=42):
-    """Train with early stopping and return (metrics, history)."""
+    """Train it, early stopping on, return metrics + history."""
     torch.manual_seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     pair = pair_median_distances(con)
@@ -41,7 +41,7 @@ def train(con, n_train=1_000_000, epochs=30, batch=4096, patience=4, seed=42):
               fetch(con, "pickup_date BETWEEN DATE '2026-10-21' AND DATE '2026-10-25'", 60000),
               fetch(con, "pickup_date >= DATE '2026-10-26'", 60000)]
     nums = [numeric_inputs(f, pair) for f in frames]
-    mean, std = nums[0].mean(0), nums[0].std(0) + 1e-6      # scaling from training data only
+    mean, std = nums[0].mean(0), nums[0].std(0) + 1e-6      # scale using train stats only
     sets = [(torch.tensor(f["pu_zone_id"].to_numpy("int64")).to(device), torch.tensor(f["do_zone_id"].to_numpy("int64")).to(device),
              torch.tensor((n - mean) / std).to(device),
              torch.tensor(np.log1p(f["duration_min"].to_numpy("float32"))).to(device)) for f, n in zip(frames, nums)]
@@ -54,7 +54,7 @@ def train(con, n_train=1_000_000, epochs=30, batch=4096, patience=4, seed=42):
         model.train(); order = torch.randperm(len(tr[3]), device=device); total = 0.0
         for i in range(0, len(order), batch):
             idx = order[i:i + batch]
-            if len(idx) < 2: continue                         # BatchNorm needs two rows
+            if len(idx) < 2: continue                         # BatchNorm breaks on a single row
             loss = loss_fn(model(tr[0][idx], tr[1][idx], tr[2][idx]), tr[3][idx])
             opt.zero_grad(); loss.backward(); opt.step(); total += loss.item() * len(idx)
         model.eval()
