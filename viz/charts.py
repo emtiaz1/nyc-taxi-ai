@@ -8,16 +8,19 @@ pio.templates.default = "plotly_dark"
 COLORS = {"trips": "#14B8A6", "fare": "#FACC15", "revenue": "#38BDF8", "duration": "#A78BFA"}
 TEMPLATE = "plotly_dark"
 SCALE = [[0, "#0B1220"], [0.5, "#0F766E"], [1, "#FACC15"]]   # navy -> teal -> yellow
+MAP_BG, MAP_LINE = "#0B1220", "#475569"     # map background and zone borders
 
 def set_theme(name):
     """Dark/light switch for charts. Call it before drawing anything."""
-    global TEMPLATE, SCALE
+    global TEMPLATE, SCALE, MAP_BG, MAP_LINE
     if name == "light":
         TEMPLATE = "plotly_white"
+        MAP_BG, MAP_LINE = "#FFFFFF", "#94A3B8"
         SCALE = [[0, "#E0F2F1"], [0.5, "#14B8A6"], [1, "#B45309"]]
         COLORS.update(fare="#D97706", revenue="#0284C7", duration="#7C3AED")
     else:
         TEMPLATE = "plotly_dark"
+        MAP_BG, MAP_LINE = "#0B1220", "#475569"
         SCALE = [[0, "#0B1220"], [0.5, "#0F766E"], [1, "#FACC15"]]
         COLORS.update(fare="#FACC15", revenue="#38BDF8", duration="#A78BFA")
     pio.templates.default = TEMPLATE
@@ -49,9 +52,13 @@ def dual_axis_line(df):
 def zone_map(df, geojson, metric="trips"):
     """Chart 2: pickup zone map. Needs zone_id, pickup_zone, metric."""
     fig = px.choropleth_map(df, geojson=geojson, locations="zone_id", color=metric, hover_name="pickup_zone",
-        color_continuous_scale=SCALE, map_style="white-bg", zoom=9, center={"lat": 40.70, "lon": -73.94},
+        color_continuous_scale=SCALE, zoom=9, center={"lat": 40.70, "lon": -73.94},
         opacity=0.9, title=f"{label(metric)} by pickup zone", labels={metric: label(metric)})
-    fig.update_layout(height=600, margin=dict(l=0, r=0, b=0))
+    fig.update_traces(marker_line=dict(color=MAP_LINE, width=0.7))
+    # No street map, so one big box behind the zones gives a color that fits the theme.
+    box = {"type": "Polygon", "coordinates": [[[-90, 25], [-58, 25], [-58, 55], [-90, 55], [-90, 25]]]}
+    fig.update_layout(height=600, margin=dict(l=0, r=0, b=0), map=dict(style="white-bg",
+        layers=[dict(sourcetype="geojson", source=box, type="fill", color=MAP_BG, below="traces")]))
     return fig
 
 def zone_chart(df, metric="trips"):
