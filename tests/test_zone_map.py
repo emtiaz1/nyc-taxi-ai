@@ -15,3 +15,11 @@ def test_conversion_lands_in_new_york(tmp_path):
     g = json.load(open(tmp_path / "z.json")); x, y = g["features"][0]["geometry"]["coordinates"][0][0][0]
     assert g["features"][0]["id"] == 4 and abs(x + 74) < 0.03 and abs(y - 40.7) < 0.03
     assert zone_map(pd.DataFrame({"zone_id": [4], "pickup_zone": ["A"], "trips": [3]}), g).data
+
+def test_map_background_follows_the_theme():
+    from viz.charts import set_theme
+    df, shapes = pd.DataFrame({"zone_id": [4], "pickup_zone": ["A"], "trips": [3]}), {"type": "FeatureCollection", "features": []}
+    seen = []
+    for theme in ("light", "dark"):
+        set_theme(theme); seen.append(zone_map(df, shapes).layout.map.layers[0].color)
+    assert seen == ["#FFFFFF", "#0B1220"]
