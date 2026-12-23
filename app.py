@@ -11,12 +11,12 @@ import plotly.express as px
 import streamlit as st
 
 from data_layer.core import ensure_data, connect, quality_report, schema_dict, filtered_aggregate, column_profile, outlier_check, cleaning_steps, zone_geojson
-from llm.pipeline import ask, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS, PROVIDERS, model_name
+from llm.pipeline import ask, explain_trips, system_prompt, preset_insights, narrate, has_key, LLMError, Memory, PRESET_TASKS, PROVIDERS, model_name
 import compare as cmp
 import eda
 from viz.charts import (dual_axis_line, zone_map, zone_map_dark, MAP_VIEWS, zone_chart, anomaly_scatter, heatmap, box_plot, sankey,
-                        stacked_bar, choose_chart, chart_columns, chart_frame, day_names, auto_chart, label, set_theme)
-from reports.export import make_pdf, make_docx, make_xlsx, make_eval_pdf, result_chart, _chart_png
+                        stacked_bar, choose_chart, chart_split, chart_columns, chart_frame, day_names, auto_chart, label, set_theme)
+from reports.export import make_pdf, make_docx, make_xlsx, make_eval_pdf, result_chart, _chart_png, _plain
 from features import (fare_estimate, fare_line_sql, per_day, short_number, peak_cell, charts_zip, whatif_simulator,
                       zone_recommendations, DAYS, DAYS_BN,
                       AnswerCache, answer_cache_key, is_followup)
@@ -115,6 +115,7 @@ button:disabled{opacity:.55}
 [data-testid="stMetricDelta"]:has([data-testid="stMetricDeltaIcon-Down"]){background:#FEE2E2!important}
 :is([data-testid="stMetricDelta"],[data-testid="stMetricDelta"] *){color:var(--text)!important}
 .stMarkdown :not(pre)>code{background:#E8EEF4!important;color:#0F766E!important}
+[data-testid="stTable"] *{color:var(--text)!important}
 /* Tables, small card charts and SQL boxes are drawn dark; turning the colors around makes them light. */
 [data-testid="stDataFrameResizable"],[data-testid="stMetricChart"],[data-testid="stCode"]{filter:invert(1) hue-rotate(180deg)}
 </style>""", unsafe_allow_html=True)
@@ -549,7 +550,7 @@ with tab_ai:
         key = None if is_followup(question) else answer_cache_key(question, text)
         hit = st.session_state.answer_cache.get(key) if key else None
         if hit is not None:
-            st.session_state.memory.add(question, hit["sql"], f"{len(hit['df'])} rows (cached)")
+            st.session_state.memory.add(question, hit["sql"], f"{len(hit['df'])} rows (cached)", hit["answer"])
             st.session_state.answer = hit
         else:
             # Saved in the session, so changing chart type/filter does not lose it.
@@ -582,10 +583,11 @@ with tab_ai:
                 st.caption(r["caption"] or f"Chart type: {chosen}. The AI caption needs an LLM key.")
                 x, y = chart_columns(r["df"], chosen, *hint)
                 drawn = chart_frame(r["df"], chosen, x)
-                ai["chart"] = result_chart(drawn, x, y, chosen)
+                split = chart_split(r["df"]); by = split[1] if split else None
+                ai["chart"] = result_chart(drawn, x, y, chosen, by=by)
                 c1, c2 = st.columns(2)
                 c1.download_button("Download chart PNG", ai["chart"], "chart.png", "image/png")
-                c2.download_button("Download chart SVG", result_chart(drawn, x, y, chosen, "svg"), "chart.svg", "image/svg+xml")
+                c2.download_button("Download chart SVG", result_chart(drawn, x, y, chosen, "svg", by), "chart.svg", "image/svg+xml")
             elif chosen != "table": st.info(f"This result does not fit a {chosen} chart.")
             elif kind == "auto" and len(r["df"]) == 1:   # one row: big numbers say more than a one-bar chart
                 nums = [c for c in r["df"].select_dtypes("number") if c != "weekday"][:4]
@@ -607,13 +609,16 @@ with tab_ai:
                    "one action. Use only these verified numbers.", story_data)
     st.caption("✓ Verified numbers from DuckDB; the LLM only writes the story." if lang=="en"
                else "✓ সংখ্যাগুলো DuckDB থেকে যাচাই করা; LLM শুধু গল্পটা লেখে।")
+    told = st.session_state.get("t_story")
+    story = "\n".join(("• " if bullet else "") + text for bullet, text in _plain(told[1])) if told and told[0] == story_data else ""      # goes into the reports too
     section(st, "Preset insights", "idea")
     for name, df in preset_insights(base, WHERE, params).items():
         with st.expander(name):
             st.dataframe(df, width="stretch")
             explain_button(name, PRESET_TASKS[name], df.round(2).to_csv(index=False))
     section(st, "Export report", "export")
-    st.caption("Includes the filters, key numbers and the AI answer shown above.")
+    st.caption("Includes the filters, key numbers, the data story and the AI answer, if you made them above." if lang == "en" else
+               "ফিল্টার, মূল সংখ্যা, আর ওপরে বানানো থাকলে ডেটার গল্প ও AI এর উত্তর থাকবে।")
     narrative = (f"In October 2026 there were {int(kpis['trips']):,} cleaned trips in the current filter, "
                  f"revenue USD {kpis['revenue']:,.0f}, average duration {kpis['avg_duration_min']:.1f} minutes "
                  f"and average fare USD {kpis['avg_fare']:.2f}.")
@@ -629,31 +634,35 @@ with tab_ai:
         narrative = (f"২০২৬ সালের অক্টোবরে বর্তমান ফিল্টারে {int(kpis['trips']):,}টি পরিষ্কার ট্রিপ ছিল, "
                      f"আয় USD {kpis['revenue']:,.0f}, গড় সময় {kpis['avg_duration_min']:.1f} মিনিট "
                      f"এবং গড় ভাড়া USD {kpis['avg_fare']:.2f}।")
+    # Each file is built when its button is clicked: one click, and ordinary use stays fast.
+    report = (meta, report_kpis, report_quality, daily, narrative + ("\n" + story if story else ""), ai)
     c1, c2 = st.columns(2)
-    if c1.button(":material/description: Prepare reports"):      # built on request, so ordinary clicks stay fast
-        with st.spinner("Building PDF and Word files..."):
-            st.session_state.files = ((meta, rlang), r["question"] if r else None,
-                make_pdf(meta, report_kpis, report_quality, daily, narrative, ai, lang=rlang), make_docx(meta, report_kpis, report_quality, daily, narrative, ai, lang=rlang))
-    files = st.session_state.get("files")
-    if files and files[:2] == ((meta, rlang), r["question"] if r else None):
-        c1.download_button("Download PDF report", files[2], "nyc_taxi_report.pdf", "application/pdf")
-        c2.download_button("Download Word report", files[3], "nyc_taxi_report.docx",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    c1.download_button("Download PDF report", lambda: make_pdf(*report, lang=rlang), "nyc_taxi_report.pdf", "application/pdf", on_click="ignore")
+    c2.download_button("Download Word report", lambda: make_docx(*report, lang=rlang), "nyc_taxi_report.docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document", on_click="ignore")
 
     # Hidden unless the address ends in ?eval=1, so visitors do not use up the LLM quota by accident.
     if st.query_params.get("eval") == "1":
         section(st, "Evaluation", "model")
-        st.caption("10 benchmark questions and 10 phrasings, about 30 AI requests. Model errors, query speed and data quality are measured without AI. "
-                   "Takes about 5 to 10 minutes. The PDF is for reading and the report.")
+        st.caption("10 benchmark questions and 20 phrasings, about 40 AI requests. If it stops, press the button again: it goes on from the last answer. Model errors, query speed and data quality are measured without AI. "
+                   "Takes about 6 to 12 minutes. The PDF is for reading and the report.")
         tested = st.selectbox("Model to test (one per run)", PROVIDERS)
-        if st.button("Run evaluation", disabled=not has_key()):
+        @st.cache_resource
+        def eval_answers():
+            """Answers so far for each model. Kept on the server, so a lost connection does not lose them."""
+            return {}
+        slot = (tested, system_prompt(schema))      # new prompt = new test, old answers are not mixed in
+        kept = eval_answers().setdefault(slot, {"questions": {}, "phrasings": {}, "done": None})
+        if kept["questions"] and not kept["done"]: st.info(f"{len(kept['questions'])} of 10 questions and {len(kept['phrasings'])} of 20 phrasings are already answered by {tested}.")
+        if kept["done"] and st.button("Clear and start again"): eval_answers().pop(slot); st.rerun()
+        if st.button("Run evaluation", disabled=not has_key() or bool(kept["done"])):
             from benchmark.run import run as run_benchmark, run_phrasings, RateLimited
             from ml.models import pair_median_distances, train_all, anomalies
             from scripts.run_experiments import storage_numbers, results_zip
             note = st.empty()
             try:
-                b = run_benchmark(base.cursor(), pause=8, progress=lambda m: note.info(m), only=tested)
-                p = run_phrasings(base.cursor(), pause=5, progress=lambda m: note.info(m), only=tested) or []
+                b = run_benchmark(base.cursor(), pause=8, progress=lambda m: note.info(m), only=tested, saved=kept["questions"])
+                p = run_phrasings(base.cursor(), pause=5, progress=lambda m: note.info(m), only=tested, saved=kept["phrasings"]) or []
                 note.info("Measuring speed and training the models, no AI used here...")
                 times = pd.Series([filtered_aggregate(con, {"hour_range": (7, 9)}, "pickup_borough")[1] for _ in range(20)])
                 metrics, fitted = train_all(base.cursor(), pair_median_distances(base.cursor()))
@@ -664,13 +673,14 @@ with tab_ai:
                                        "n_test": fitted["n_test"], "split": "train Oct 1-20, test Oct 26-31 (time split, one seed)"},
                         "anomaly": anomalies(base.cursor())[3], "benchmark": b, "phrasings": p}
                 text = lambda x: json.dumps(x, indent=1, default=str, ensure_ascii=False)
-                st.session_state.evaluation = (b, p, make_eval_pdf(full, model_name(tested), TEAM), results_zip({"results.json": text(full), "benchmark/results/results.json": text(b), "benchmark/results/phrasings.json": text(p),
+                kept["done"] = (b, p, make_eval_pdf(full, model_name(tested), TEAM), results_zip({"results.json": text(full), "benchmark/results/results.json": text(b), "benchmark/results/phrasings.json": text(p),
                     "quality.json": text({**quality, "is_sample": is_sample}), "schema.json": text(schema)}))
-                note.empty()
+                note.empty(); st.rerun()
             except RateLimited as e: note.error(str(e))
-        if "evaluation" in st.session_state:
-            b, p, report, packed = st.session_state.evaluation
-            st.write(f"{b['tested_provider']}: {sum(x['correct'] for x in b['results'])}/{b['n']} questions correct, {sum(x['ok'] for x in p)}/{len(p)} phrasings used the right columns. "
+        if kept["done"]:
+            b, p, report, packed = kept["done"]
+            new = [x for x in p if x.get("new")]
+            st.write(f"{b['tested_provider']}: {sum(x['correct'] for x in b['results'])}/{b['n']} questions correct, {sum(x['ok'] for x in p)}/{len(p)} phrasings used the right columns ({sum(x['ok'] for x in new)}/{len(new)} on the new ones). "
                      + ("Every answer came from the AI model." if b["llm_benchmark"] else "NOT a valid benchmark: some answers did not come from an AI model."))
             st.dataframe(pd.DataFrame(b["results"])[["id", "type", "question", "correct", "provider", "retries", "seconds", "format_ok", "sql"]], width="stretch", hide_index=True)
             st.dataframe(pd.DataFrame(p)[["question", "must_use", "ok", "missing", "sql"]], width="stretch", hide_index=True)
@@ -750,7 +760,16 @@ with tab_anom:
         st.metric("Synthetic injection test", f"{inj['detected_in_top_1pct']}/100 fake odd trips in top 1%")
         show(anomaly_scatter(plot))
         st.dataframe(flagged, width="stretch")
-        rows = flagged.head(20).reset_index(drop=True)
+        rows = flagged.reset_index(drop=True)
+        if st.button((f":material/auto_awesome: Explain all {len(rows)} trips (1 AI request)" if lang == "en" else f":material/auto_awesome: সব {len(rows)}টি ট্রিপ ব্যাখ্যা করো (১টি AI request)"), disabled=not has_key()):
+            facts = rows.drop(columns=["anomaly_score", "pickup_time"]).round(2); facts.index = facts.index + 1
+            try: st.session_state.anom_all = ((WHERE, tuple(params), lang), *with_clock("Writing explanations...", explain_trips, facts, typical, lang))
+            except (LLMError, ValueError) as e: st.error(f"LLM failed: {e}")
+        told_all = st.session_state.get("anom_all")
+        if told_all and told_all[0] == (WHERE, tuple(params), lang):
+            st.table(pd.DataFrame({"No.": rows.index + 1, "Trip": rows["pickup_zone"].fillna("Unknown") + " to " + rows["dropoff_zone"].fillna("Unknown"), "Miles": rows["trip_distance"].map("{:.1f}".format),
+                "Minutes": rows["duration_min"].map("{:.0f}".format), "Fare (USD)": rows["fare_amount"].map("{:.2f}".format), "Why it is unusual": [told_all[1].get(i + 1, "No explanation returned") for i in rows.index]}).set_index("No."))
+            st.caption(f"Written by {told_all[2]} from the numbers in the table above.")
         pick = st.selectbox("Trip to explain", range(len(rows)), format_func=lambda i:
             f"{i+1}. {rows.pickup_zone[i]} to {rows.dropoff_zone[i]}: {rows.trip_distance[i]:.1f} mi, {rows.duration_min[i]:.0f} min, ${rows.fare_amount[i]:.0f}")
         trip = rows.loc[pick].drop("anomaly_score").to_dict()

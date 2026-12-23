@@ -62,6 +62,17 @@ flowchart TD
 | `benchmark/`, `scripts/` | LLM benchmark and all experiments |
 | `tests/` | Automated tests |
 
+## How 4 million rows fit
+
+The month has 4.37 million rows, so nothing loads the whole file into pandas.
+
+- The app opens the Parquet file as a DuckDB view. DuckDB reads it in blocks and applies the cleaning rules while it reads.
+- The clean trips are kept in one compressed DuckDB table in memory, limited to 1.2 GB. This costs about 1 GB of memory and a slower start. In return a filtered query takes about 13 ms, because the file is not read again.
+- Python only receives small results: totals, histograms, a row for each zone. Charts of single trips use a random sample of a few thousand rows, and the page says so.
+- The models train on 150,000 sampled trips and are tested on 60,000. Anomaly detection uses up to 100,000 trips.
+
+For comparison, only three columns of the same file take 87 MB in pandas, and a group-by there took 55 ms.
+
 ## Data cleaning
 
 A trip is kept when it starts in October 2026, lasts 1 to 180 minutes, covers at least 0.1 mile, and has no negative fare or total. Shorter "trips" are meter errors: they produced costs like $10,000 per mile. A missing passenger count is filled with 1.
@@ -96,7 +107,7 @@ USE_SAMPLE_DATA=1 python -m pytest -q
 python benchmark/run.py
 ```
 
-The second command needs an LLM key and internet. It asks 10 questions (simple, filtered, time, ranking, follow-up, unanswerable and Bangla) and tests 10 informal phrasings. That is about 30 LLM requests. `benchmark/questions.json` holds 15 questions for a longer run.
+The second command needs an LLM key and internet. It asks 10 questions (simple, filtered, time, ranking, follow-up, unanswerable and Bangla) and tests 20 informal phrasings. That is about 40 LLM requests. The last 10 phrasings were written after the prompt rules were finished and are scored apart, so the rules are not tested only on questions they were made for. `benchmark/questions.json` holds 15 questions for a longer run.
 
 The same benchmark runs online: open the app with `?eval=1` and use the Evaluation box in the AI Assistant tab. It also measures model errors, query speed and storage, without using the LLM. A benchmark counts as an LLM result only when `llm_benchmark` is `true` in `benchmark/results/results.json`.
 
