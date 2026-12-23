@@ -164,7 +164,9 @@ def connect(trip_path=None, zone_path=None):
     con.execute("DROP VIEW trips"); con.execute("ALTER TABLE trips_tbl RENAME TO trips")
     con.execute("CREATE TABLE zones_tbl AS SELECT * FROM zones")
     con.execute("DROP VIEW zones"); con.execute("ALTER TABLE zones_tbl RENAME TO zones")
-    con.execute("CREATE TABLE raw_profile AS SELECT * FROM (SUMMARIZE raw_trips)")
+    con.execute("CREATE TABLE raw_profile AS SELECT *, 0::BIGINT AS unique_values FROM (SUMMARIZE raw_trips)")
+    for (c,) in con.execute("SELECT column_name FROM raw_profile").fetchall():      # SUMMARIZE only estimates this
+        con.execute(f'UPDATE raw_profile SET unique_values = (SELECT count(DISTINCT "{c}") FROM raw_trips) WHERE column_name = ?', [c])
     con.execute("CREATE TABLE quality_kv (k VARCHAR, v BIGINT)")
     con.executemany("INSERT INTO quality_kv VALUES (?,?)", list(q.items()))
     # How many rows are left after each cleaning rule, one rule after another.
@@ -225,14 +227,17 @@ def outlier_check(con):
 def column_profile(con):
     """Missing % and basic stats per raw column, taken before cleaning."""
     return con.execute("""SELECT column_name, column_type, null_percentage AS missing_pct,
-        approx_unique, min, max, avg, std FROM raw_profile""").fetchdf()
+        unique_values, min, max, avg, std FROM raw_profile""").fetchdf()
 
 DESCRIPTIONS = {
- "pickup_time":"Trip start timestamp","duration_min":"Trip duration in minutes","trip_distance":"Meter distance in miles (known only after trip)",
+ "pickup_time":"Trip start timestamp","dropoff_time":"Trip end timestamp","pickup_date":"Calendar day of the pickup","duration_min":"Trip duration in minutes","trip_distance":"Meter distance in miles (known only after trip)",
  "total_amount":"Total charged to passenger in USD (revenue)","fare_amount":"Meter fare in USD","tip_amount":"Card tip only; cash tips are not recorded",
- "pickup_zone":"Pickup taxi zone name","pickup_borough":"Pickup borough","dropoff_zone":"Drop-off taxi zone name",
+ "pickup_zone":"Pickup taxi zone name","pickup_borough":"Pickup borough","dropoff_zone":"Drop-off taxi zone name","dropoff_borough":"Drop-off borough",
+ "pu_zone_id":"Pickup zone number; show pickup_zone instead","do_zone_id":"Drop-off zone number; show dropoff_zone instead",
+ "payment_type":"Payment code; use payment_label instead","is_weekend":"true on Saturday and Sunday","tolls_amount":"Bridge and tunnel tolls in USD",
+ "rate_label":"Fare type, NOT a place. JFK means the flat fare between JFK and Manhattan in either direction, so it never tells where a trip started",
  "payment_label":"Payment method in words","pickup_hour":"Hour of day 0-23","weekday":"0=Monday ... 6=Sunday",
- "passenger_count":"Number of passengers","speed_mph":"Average speed","fare_per_mile":"Total amount per mile of ONE trip; for a group use sum(total_amount)/sum(trip_distance)"}
+ "passenger_count":"Number of passengers","speed_mph":"Average speed of ONE trip in miles per hour; low means slow traffic","fare_per_mile":"Total amount per mile of ONE trip; for a group use sum(total_amount)/sum(trip_distance)"}
 SYNONYMS = {"revenue/income/money made":"total_amount","ride time/how long":"duration_min",
  "area/neighborhood":"pickup_zone",
  "cost per mile/expensive per mile":"sum(total_amount)/sum(trip_distance)","rush hour":"weekday<5 AND pickup_hour IN (7,8,16,17,18)",
@@ -244,16 +249,19 @@ def schema_dict(con):
     out = []
     for _, r in cols.iterrows():
         c = r["column_name"]
-        stats = con.execute(f'SELECT count(*) FILTER (WHERE "{c}" IS NULL), approx_count_distinct("{c}") FROM trips').fetchone()
+        stats = con.execute(f'SELECT count(*) FILTER (WHERE "{c}" IS NULL), count(DISTINCT "{c}") FROM trips').fetchone()
         samples = [str(x[0]) for x in con.execute(f'SELECT DISTINCT "{c}" FROM trips WHERE "{c}" IS NOT NULL LIMIT 3').fetchall()]
         out.append({"column": c, "type": r["column_type"], "nulls": int(stats[0]),
-                    "approx_unique": int(stats[1]), "samples": samples,
+                    "unique": int(stats[1]), "samples": samples,
                     "description": DESCRIPTIONS.get(c, "")})
     return {"table": "trips", "columns": out, "synonyms": SYNONYMS,
             "rules": ["tip_amount covers card tips only: filter payment_label='Credit card' for tip analysis",
                       "cost or fare per mile of a group is sum(total_amount)/sum(trip_distance), never avg(fare_per_mile)",
                       "October 2026 has five Thursdays, Fridays and Saturdays but four of each other weekday: compare weekdays with trips per day, count(*)/count(DISTINCT pickup_date)",
                       "October 2026 yellow taxi trips, already cleaned",
+                      "a trip 'from' or 'leaving' a place means the pickup columns, 'to' or 'going to' a place means the drop-off columns",
+                      "airports are zones: 'JFK Airport', 'LaGuardia Airport' and 'Newark Airport' in pickup_zone or dropoff_zone",
+                      "night means pickup_hour >= 22 OR pickup_hour <= 5 unless the user gives hours",
                       "zone IDs joined to zone names; there are no GPS coordinates"]}
 
 ALLOWED_GROUP = {"pickup_borough","dropoff_borough","pickup_zone","dropoff_zone","payment_label","rate_label",
