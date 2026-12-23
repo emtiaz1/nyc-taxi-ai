@@ -66,5 +66,84 @@
    "pickup_hour",
    "total_amount|fare_amount"
   ]
+ },
+ {
+  "question": "Which borough do people leave the biggest tips in?",
+  "must_use": [
+   "tip_amount",
+   "payment_label",
+   "pickup_borough"
+  ],
+  "new": true
+ },
+ {
+  "question": "Where are folks heading when they leave LaGuardia?",
+  "must_use": [
+   "pickup_zone",
+   "dropoff_zone"
+  ],
+  "new": true
+ },
+ {
+  "question": "How fast do cabs go on weekends?",
+  "must_use": [
+   "speed_mph|trip_distance",
+   "is_weekend|weekday"
+  ],
+  "new": true
+ },
+ {
+  "question": "How many rides had more than four people?",
+  "must_use": [
+   "passenger_count"
+  ],
+  "new": true
+ },
+ {
+  "question": "What was the quietest day of the month?",
+  "must_use": [
+   "pickup_date"
+  ],
+  "new": true
+ },
+ {
+  "question": "Which areas cost the most per mile?",
+  "must_use": [
+   "total_amount|fare_amount|fare_per_mile",
+   "trip_distance|fare_per_mile",
+   "pickup_zone|pickup_borough"
+  ],
+  "new": true
+ },
+ {
+  "question": "How much went on bridge and tunnel charges?",
+  "must_use": [
+   "tolls_amount"
+  ],
+  "new": true
+ },
+ {
+  "question": "Do flat fare airport rides take longer than normal ones?",
+  "must_use": [
+   "rate_label",
+   "duration_min"
+  ],
+  "new": true
+ },
+ {
+  "question": "Which part of town do people go to after 10 pm?",
+  "must_use": [
+   "pickup_hour",
+   "dropoff_zone|dropoff_borough"
+  ],
+  "new": true
+ },
+ {
+  "question": "How much of the money comes from cards?",
+  "must_use": [
+   "payment_label",
+   "total_amount"
+  ],
+  "new": true
  }
 ]

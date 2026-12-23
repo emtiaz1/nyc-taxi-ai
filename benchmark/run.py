@@ -1,4 +1,5 @@
-"""Benchmark: 10 questions and 10 informal phrasings, about 30 LLM requests.
+"""Benchmark: 10 questions and 20 informal phrasings, about 40 LLM requests.
+The last 10 phrasings (new = true) were written after the prompt rules and are scored apart.
 questions.json holds 15; run(ids=None) asks them all.
 An answer is correct when its result matches the checked gold SQL."""
 import json, os, sys, time
@@ -50,8 +51,9 @@ def _ask(*args, wait=60, tries=3, progress=print, **kw):
             progress(f"No reply from the model, waiting {wait} s ({i + 1} of {tries - 1})"); time.sleep(wait)
     raise RateLimited(f"The model did not reply, probably its free limit is used up. Nothing was scored. Try later or pick another model. ({trouble.strip()})")
 
-def run(con=None, pause=0, progress=print, only="Gemini", ids=REPORT_IDS):
+def run(con=None, pause=0, progress=print, only="Gemini", ids=REPORT_IDS, saved=None):
     """pause = seconds between questions, for free-tier rate limits.
+    saved = dict that keeps every answer, so a stopped run can go on. Wrong answers stay too.
     only = the one provider to test, so the score belongs to one model."""
     if con is None:
         trip, zone, _ = ensure_data(); con = connect(trip, zone)
@@ -60,6 +62,7 @@ def run(con=None, pause=0, progress=print, only="Gemini", ids=REPORT_IDS):
     if ids: qs = [q for q in qs if q["id"] in ids]
     results = []
     for i, q in enumerate(qs):
+        if saved is not None and q["id"] in saved: results.append(saved[q["id"]]); continue
         if i and pause: time.sleep(pause)
         # Every question starts clean; only the follow-up gets an earlier turn.
         mem = _follow_up_memory(con) if q["type"] == "follow-up" else Memory()
@@ -72,6 +75,7 @@ def run(con=None, pause=0, progress=print, only="Gemini", ids=REPORT_IDS):
             "answer": r["answer"], "error": r["error"],
             "format_ok": bool(r["answer"]) and r["error"] is None and not r["note"],
             "completeness_1_to_5": None})   # a team member reads the answer and fills this in
+        if saved is not None: saved[q["id"]] = results[-1]
         progress(f"Benchmark {i + 1}/{len(qs)} {'OK' if ok else 'WRONG'}: {q['question']}")
     acc = sum(x["correct"] for x in results)/len(results)
     llm_run = all(x["provider"] in PROVIDERS for x in results)
@@ -81,17 +85,20 @@ def run(con=None, pause=0, progress=print, only="Gemini", ids=REPORT_IDS):
     json.dump(out, open(os.path.join(os.path.dirname(__file__), "results", "results.json"), "w"), indent=1)
     print(f"Accuracy {acc:.0%} ({sum(x['correct'] for x in results)}/{len(results)})")
     return out
-def run_phrasings(con=None, pause=0, progress=print, only="Gemini"):
+def run_phrasings(con=None, pause=0, progress=print, only="Gemini", saved=None):
     """Task B1: does the LLM map informal wording to the right columns? Needs an LLM key."""
     if not has_key(): print("Phrasing test skipped: no LLM key."); return None
     if con is None:
         trip, zone, _ = ensure_data(); con = connect(trip, zone)
     here, schema, rows = os.path.dirname(os.path.abspath(__file__)), schema_dict(con), []
     for i, p in enumerate(json.load(open(os.path.join(here, "phrasings.json"), encoding="utf-8"))):
+        if saved is not None and p["question"] in saved: rows.append(saved[p["question"]]); continue
         if i and pause: time.sleep(pause)
         r = _ask(con, schema, p["question"], progress=progress, explain=False, only=only); sql = (r["sql"] or "").lower()
         missing = [c for c in p["must_use"] if not any(x in sql for x in c.split("|"))]
-        rows.append({**p, "ok": not missing and r["error"] is None, "missing": missing, "sql": r["sql"], "provider": r["provider"]})
+        rows.append({**p, "ok": not missing and r["error"] is None, "missing": missing, "sql": r["sql"], "provider": r["provider"],
+                     "reason": None if r["sql"] else r["answer"]})
+        if saved is not None: saved[p["question"]] = rows[-1]
         progress(f"Phrasing {i+1} {'OK' if rows[-1]['ok'] else 'MISSING ' + str(missing)}: {p['question']}")
     json.dump(rows, open(os.path.join(here, "results", "phrasings.json"), "w"), indent=1)
     print(f"Columns identified: {sum(x['ok'] for x in rows)}/{len(rows)}")
