@@ -182,10 +182,23 @@ def day_names(df):
     if df is None or "weekday" not in df or not pd.api.types.is_numeric_dtype(df["weekday"]): return df
     return df.assign(weekday=df["weekday"].map(lambda v: DAYS[int(v)] if pd.notna(v) and 0 <= v <= 6 else str(v)))
 
+def chart_split(df):
+    """(x, group) for a result with two keys, like borough and day/night, or None.
+    The key with fewer values becomes the colors."""
+    if df is None or len(df) < 3: return None
+    time_c, _, num = _axes(df)
+    keys = time_c + [c for c in df.columns if c not in time_c and not pd.api.types.is_numeric_dtype(df[c]) or pd.api.types.is_bool_dtype(df[c])]
+    if len(keys) != 2 or not num or df.duplicated(keys).any() or not all(df[k].duplicated().any() for k in keys): return None
+    x, group = keys if time_c else sorted(keys, key=lambda c: -df[c].nunique())
+    if len(time_c) == 2 and df[group].nunique() > df[x].nunique(): x, group = group, x
+    return (x, group) if df[group].nunique() <= 8 else None
+
 def choose_chart(df):
     """Simple rules: time+number = line, category+number = bar, and so on.
     One row is not a chart (a single dot says nothing), so it stays a table."""
     if df is None or len(df) < 2 or len(df.columns) < 2: return "table"
+    split = chart_split(df)
+    if split: return "line" if split[0] in _axes(df)[0] else "bar"
     time_c, cats, num = _axes(df)
     if len(cats) > 1 or not num: return "table"
     if time_c and not cats: return "line"
@@ -196,7 +209,8 @@ def chart_columns(df, kind, question="", metric=None):
     """Which x/y auto_chart picked, so exports match. None if nothing fits."""
     time_c, cats, num = _axes(df)
     if kind == "scatter": return (num[0], num[1]) if len(num) >= 2 else None
-    x = (time_c + cats + num)[0]
+    split = chart_split(df)
+    x = split[0] if split else (time_c + cats + num)[0]
     y = [c for c in num if c != x]
     return (x, pick_metric(y, question, metric)) if y else None
 
@@ -216,6 +230,15 @@ def auto_chart(df, kind=None, question="", metric=None):
     picked = chart_columns(df, kind, question, metric)
     if kind not in ("line", "bar") or not picked: return None
     x, y = picked
+    split = chart_split(df)
+    if split:
+        group, d = split[1], day_names(df.sort_values(x) if x in time_c else df)
+        if kind == "bar" and d[x].nunique() > 20: d = d[d[x].isin(d.groupby(x)[y].sum().nlargest(20).index)]
+        d = d.assign(**{c: d[c].astype(str) for c in (x, group) if c not in time_c or c == group})
+        fig = (px.line if kind == "line" else px.bar)(d, x=x, y=y, color=group, title=f"{label(y)} by {label(x).lower()} and {label(group).lower()}",
+            labels={c: label(c) for c in df.columns}, color_discrete_sequence=[COLORS["trips"], COLORS["fare"], "#A78BFA", "#F472B6", "#38BDF8", "#FB923C", "#94A3B8", "#4ADE80"],
+            **({"markers": True} if kind == "line" else {"barmode": "group"}))
+        return fig
     d = df.assign(**{x: df[x].astype(str)}) if x in cats else chart_frame(df, kind, x)
     # Aggregates are already small. Only trim silly cases: >50 bars keep the
     # top 50, >500 line points get thinned evenly. Full result stays in table.
