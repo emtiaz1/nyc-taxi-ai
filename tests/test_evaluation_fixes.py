@@ -64,7 +64,7 @@ def test_report_benchmark_has_ten_questions_of_many_kinds():
     here = os.path.dirname(B.__file__)
     load = lambda f: json.load(open(os.path.join(here, f), encoding="utf-8"))
     kinds = [q["type"] for q in load("questions.json") if q["id"] in B.REPORT_IDS]
-    assert len(kinds) == 10 and len(set(kinds)) >= 6 and len(load("phrasings.json")) == 10
+    assert len(kinds) == 10 and len(set(kinds)) >= 6 and len(load("phrasings.json")) == 20 and sum(p.get("new", False) for p in load("phrasings.json")) == 10
 
 def test_rate_limit_waits_then_stops_without_a_score(monkeypatch):
     from benchmark import run as B
