@@ -47,6 +47,7 @@ Output ONLY JSON: {{"sql": "one DuckDB SELECT ...", "main_metric": "alias of the
 Never use tables other than trips/zones. Never add a LIMIT above 1000. Always alias aggregates clearly.
 For "which is highest/lowest" return every group sorted best first, not LIMIT 1, so the answer can be compared and charted. If the user asks for a top N, use that N.
 To compare a few named groups, return one row per group with a label column, not one wide row.
+Informal wording is normal. Pick the closest columns and answer. Use "unanswerable" only when no column relates to the question at all (for example weather or driver names).
 For follow-up questions, resolve "that", "it" or "those" from the conversation.
 Questions may be in English or Bangla (বাংলা); understand both, SQL stays the same.
 If unanswerable, write the reason in the same language as the question."""
@@ -199,12 +200,12 @@ class Memory:
     """Remember the last 5 turns, just enough for follow-ups."""
     def __init__(self, max_turns=5):
         self.turns, self.max_turns = [], max_turns
-    def add(self, question, sql, summary):
-        self.turns.append({"question": question, "sql": sql, "summary": summary})
+    def add(self, question, sql, summary, answer=""):
+        self.turns.append({"question": question, "sql": sql, "summary": summary, "answer": " ".join(str(answer).split())[:400]})
         self.turns = self.turns[-self.max_turns:]
     def reset(self): self.turns = []
     def context(self):
-        return "\n".join(f"Q: {t['question']}\nSQL: {t['sql']}\nResult: {t['summary']}" for t in self.turns)
+        return "\n".join(f"Q: {t['question']}\nSQL: {t['sql']}\nResult: {t['summary']}" + (f"\nAnswer: {t['answer']}" if t["answer"] else "") for t in self.turns)
 
 def run_sql(con, sql, seconds=QUERY_SECONDS):
     """Run the checked SQL, kill it if it runs too long."""
@@ -220,10 +221,11 @@ def run_sql(con, sql, seconds=QUERY_SECONDS):
         timer.cancel(); cur.close()
 
 def _readable(df):
-    """Table for the LLM: weekday names, no 14-digit decimals."""
+    """Table for the LLM: weekday names, and numbers already rounded, so the
+    headline and the bullets cannot round the same value differently."""
     from viz.charts import day_names
     d = day_names(df)
-    return d.round({c: 4 for c in d.select_dtypes("float")})
+    return d.round({c: 2 if d[c].abs().max() >= 0.1 else 4 for c in d.select_dtypes("float")})
 
 def _explain(question, df, lang=None, only=None):
     lang = lang or detect_language(question)
@@ -256,6 +258,16 @@ def narrate(task, data_text, lang='en'):
                        f"Task: {task}\nData:\n{data_text}")
     if not d.get("answer"): raise LLMError("empty explanation")
     return d["answer"], provider
+
+def explain_trips(trips, typical, lang="en"):
+    """One request, one sentence for each unusual trip. Returns ({row number: text}, provider)."""
+    d, provider = _llm("You explain unusual taxi trips to an operations manager. For every row write ONE short sentence, at most 25 words: "
+                       "which values are unusual next to the typical trip, and what could be checked. Use only the numbers given. "
+                       "Never call a trip fraud. " + LANG_RULE.get(lang, LANG_RULE["en"]) + ' Output JSON {"trips": {"1": "...", "2": "..."}} with every row number.',
+                       f"Typical trip (median): {json.dumps(typical, default=str)}\nUnusual trips:\n{trips.to_csv()}")
+    texts = d.get("trips")
+    if not isinstance(texts, dict) or not texts: raise LLMError("empty explanation")
+    return {int(k): str(v) for k, v in texts.items() if str(k).isdigit()}, provider
 
 def ask(con, schema, question, memory=None, filters_text="", explain=True, only=None):
     """Whole flow in one call. Returns sql, df, answer, provider, timing etc.
@@ -296,7 +308,7 @@ def ask(con, schema, question, memory=None, filters_text="", explain=True, only=
             return done(sql=sql, error=f"{error}; retry failed: {e}", answer=f"Query failed: {error}. The retry also failed: {e}.")
     answer, caption, note = _explain(question, df, lang, only) if explain else ("", "", "")
     if memory is not None:
-        memory.add(question, sql, f"{len(df)} rows; first rows {df.head(3).to_dict('records')}")
+        memory.add(question, sql, f"{len(df)} rows; first rows {df.head(3).to_dict('records')}", answer)
     return done(sql=sql, df=df, answer=answer, caption=caption, note=note)
 
 PRESET_TASKS = {
