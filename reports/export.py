@@ -37,11 +37,16 @@ def _chart_png(daily):
     buf = io.BytesIO(); fig.savefig(buf, format="png", dpi=200); plt.close(fig); buf.seek(0)
     return buf
 
-def result_chart(df, x, y, kind, fmt="png"):
+def result_chart(df, x, y, kind, fmt="png", by=None):
     """AI result chart via matplotlib, PNG or SVG. No browser needed."""
     fig, ax = plt.subplots(figsize=(8, 3.6))
     d = df.head(25) if kind == "bar" else df.head(1000)   # a month has 31 days, do not cut a line at 25
-    if kind == "line": ax.plot(d[x] if len(d) else [], d[y], marker="o", color="#2563eb")
+    if by and kind in ("line", "bar"):       # two keys: one color for each group
+        keep = list(dict.fromkeys(df[x]))[:20 if kind == "bar" else 400]
+        wide = df[df[x].isin(keep)].pivot_table(index=x, columns=by, values=y, sort=False).reindex(keep)
+        wide.index = wide.index.astype(str); wide.plot(kind=kind, ax=ax, width=0.8) if kind == "bar" else wide.plot(kind=kind, ax=ax, marker="o")
+        ax.legend(title=by, bbox_to_anchor=(1.01, 1), loc="upper left", fontsize=8)
+    elif kind == "line": ax.plot(d[x] if len(d) else [], d[y], marker="o", color="#2563eb")
     elif kind == "scatter": ax.scatter(d[x], d[y], color="#2563eb")
     else: ax.bar(d[x].astype(str), d[y], color="#2563eb")
     ax.set_xlabel(x); ax.set_ylabel(y); ax.set_title(f"{y} by {x}"); ax.tick_params(axis="x", rotation=45)
@@ -165,10 +170,12 @@ def make_eval_pdf(results, model, team=""):
     yes = lambda ok: "Yes" if ok else "No"
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=15*mm, bottomMargin=15*mm, title="Evaluation results")
     good, fine = sum(x["correct"] for x in b["results"]), sum(x["ok"] for x in p)
+    new = [x for x in p if x.get("new")]
     story = [P("NYC Taxi AI: evaluation results", "Title"),
              *([P(f"<b>Team:</b> {_rich(team)}")] if team else []),
              P(f"<b>Model tested:</b> {_rich(model)}"), P(f"<b>Questions answered correctly:</b> {good} of {b['n']}"),
-             P(f"<b>Informal phrasings mapped to the right columns:</b> {fine} of {len(p)}")]
+             P(f"<b>Informal phrasings mapped to the right columns:</b> {fine} of {len(p)}"
+               + (f" ({sum(x['ok'] for x in new)} of {len(new)} on questions written after the prompt was finished)" if new else ""))]
     if not b["llm_benchmark"]: story.append(P("<b>Not a valid AI benchmark: some answers did not come from an AI model.</b>"))
     if results.get("is_sample"): story.append(P("<b>Made with sample data, not the real trips.</b>"))
     story += [Spacer(1,3*mm), P("Benchmark questions", "Heading2"),
