@@ -52,6 +52,8 @@ def test_benchmark_goes_on_after_a_stop_and_keeps_wrong_answers(con, monkeypatch
     asked = []
     def fake(c, s, q, *a, **k): asked.append(q); return {"sql": None, "df": None, "answer": "no", "error": None, "note": "", "provider": "Gemini", "retries": 0}
     monkeypatch.setattr(B, "_ask", fake); monkeypatch.setattr(B, "has_key", lambda: True); monkeypatch.setattr(B.json, "dump", lambda *a, **k: None)
+    # Writes go to a temp folder, or this test would empty the real result files.
+    monkeypatch.setattr(B, "open", lambda p, mode="r", **k: open(tmp_path / "out.json" if "w" in mode else p, mode, **k), raising=False)
     saved = {}; first = B.run(con, saved=saved); n = len(asked); again = B.run(con, saved=saved)
     assert n == 10 and len(asked) == 10 and first["results"] == again["results"] and not all(x["correct"] for x in again["results"])
     rows = B.run_phrasings(con, saved={}); assert len(rows) == 20 and rows[0]["reason"] == "no"
