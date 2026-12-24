@@ -220,8 +220,15 @@ if boroughs:
 if payments:
     where_bits.append(f"payment_label IN ({','.join('?'*len(payments))})"); params += payments
 WHERE = " AND ".join(where_bits)
+@st.cache_data(show_spinner=False, max_entries=200)
+def run_cached(sql, args, rows):
+    """Streamlit reruns this file on every click. Same SQL, filters and data = saved result."""
+    return base.cursor().execute(sql, list(args)).fetchdf()
 def fq(sql):
-    return con.execute(sql, params).fetchdf()
+    return run_cached(sql, tuple(params), quality["clean"])
+@st.cache_data(show_spinner=False, max_entries=20)
+def presets_cached(where, args, rows):
+    return preset_insights(base, where, list(args))
 
 kpis = fq(f"""SELECT count(*) trips, sum(total_amount) revenue, avg(duration_min) avg_duration_min,
     avg(fare_amount) avg_fare, avg(trip_distance) avg_distance FROM trips WHERE {WHERE}""").iloc[0].to_dict()
@@ -368,7 +375,7 @@ with ex_eda:
 if ex_cmp.open:
     with ex_cmp:
         en = lang == "en"
-        st.caption("Pick two groups. Every trip that matches the sidebar filters is used. No AI." if en else "দুটি দল বাছুন। Sidebar এর ফিল্টারে মেলে এমন সব ট্রিপ ধরা হয়। AI ব্যবহার হয়নি।")
+        st.caption("Pick two groups. Every trip that matches the sidebar filters is used. The numbers are worked out without AI." if en else "দুটি দল বাছুন। Sidebar এর ফিল্টারে মেলে এমন সব ট্রিপ ধরা হয়। সংখ্যাগুলো AI ছাড়া হিসাব করা।")
         kind = st.selectbox("Compare by" if en else "কী দিয়ে তুলনা", list(cmp.KINDS), format_func=lambda k: cmp.KINDS[k][not en])
         left, right = st.columns(2)
         if kind == "dates":
@@ -396,6 +403,7 @@ if ex_cmp.open:
                 show(cmp.difference_chart(result, name_a, name_b, lang))
                 st.dataframe(pd.DataFrame({"Measure": [cmp.title(k, lang) for k in result["key"]], name_a: [cmp.shown(k, x) for k, x in zip(result["key"], result["a"])],
                     name_b: [cmp.shown(k, x) for k, x in zip(result["key"], result["b"])], "Difference": ["-" if pd.isna(x) else f"{x:+.1f}%" for x in result["diff"]]}), width="stretch", hide_index=True)
+                explain_button("compare", cmp.AI_TASK, cmp.ai_table(result, name_a, name_b))
                 show(cmp.share_chart(eda_run("hour_share", *eda_args, kind, ga), eda_run("hour_share", *eda_args, kind, gb), name_a, name_b))
                 with st.expander("Statistics" if en else "পরিসংখ্যান"):
                     tests = result.dropna(subset=["d"])
@@ -520,7 +528,7 @@ with ex_more:
         duration_min, fare_amount, tip_amount, total_amount, payment_label FROM trips
         WHERE {WHERE} ORDER BY pickup_time LIMIT 10000""")
     st.download_button("Download filtered data CSV (10,000 rows)" if lang=="en" else "ফিল্টার করা ডেটা CSV ডাউনলোড (১০,০০০ row)",
-                       filtered_csv.to_csv(index=False), "filtered_trips.csv", "text/csv")
+                       lambda: filtered_csv.to_csv(index=False), "filtered_trips.csv", "text/csv", on_click="ignore")
     with st.expander("Browse single trips (first 500 of the filtered trips)" if lang=="en" else "একক ট্রিপ দেখুন (প্রথম ৫০০টি)"):
         st.dataframe(filtered_csv.head(500), width="stretch", hide_index=True)
     if st.button("Prepare Excel report" if lang=="en" else "Excel রিপোর্ট তৈরি করুন"):
@@ -612,7 +620,7 @@ with tab_ai:
     told = st.session_state.get("t_story")
     story = "\n".join(("• " if bullet else "") + text for bullet, text in _plain(told[1])) if told and told[0] == story_data else ""      # goes into the reports too
     section(st, "Preset insights", "idea")
-    for name, df in preset_insights(base, WHERE, params).items():
+    for name, df in presets_cached(WHERE, tuple(params), quality["clean"]).items():
         with st.expander(name):
             st.dataframe(df, width="stretch")
             explain_button(name, PRESET_TASKS[name], df.round(2).to_csv(index=False))

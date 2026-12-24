@@ -1,5 +1,6 @@
 """Compare two groups, look up one route, and show busy zones hour by hour.
-Everything comes from DuckDB on every filtered trip. No AI calls."""
+Everything comes from DuckDB on every filtered trip. No AI calls here; the app can
+send ai_table() to the LLM when the user asks for an explanation."""
 import math
 import numpy as np
 import pandas as pd
@@ -93,6 +94,14 @@ def summary(table, a_name, b_name, lang="en", top=4):
     same = [title(k, lang) for k in t.loc[t["diff"].abs() < 1, "key"]]
     if same: out.append(("About the same: " if not bn else "প্রায় একই: ") + ", ".join(same) + ("." if not bn else "।"))
     return out
+
+AI_TASK = ("Compare the two groups of taxi trips for a manager: the main difference, what is similar, and one thing to check or do. "
+           "Difference is group A against group B. Size says how big a difference is next to the normal spread of trips; do not stress very small ones.")
+def ai_table(table, a_name, b_name):
+    """The comparison as CSV for the LLM, with the same rounded numbers the page shows."""
+    return pd.DataFrame({"measure": [title(k) for k in table["key"]], f"A: {a_name}": [shown(k, x) for k, x in zip(table["key"], table["a"])],
+        f"B: {b_name}": [shown(k, x) for k, x in zip(table["key"], table["b"])], "difference": ["-" if pd.isna(x) else f"{x:+.1f}%" for x in table["diff"]],
+        "size": [size_word(d) or "not measured" for d in table["d"]]}).to_csv(index=False)
 
 def difference_chart(table, a_name, b_name, lang="en"):
     # Trips and revenue a day depend on how big the group is and would squeeze the rest.
